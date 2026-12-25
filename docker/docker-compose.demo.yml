@@ -1,0 +1,6 @@
+# Local presentation only. Never enable this overlay on a public deployment.
+services:
+  web:
+    environment:
+      TINIX_DEMO_LOGIN: "1"
+      TINIX_DEMO_ALLOWED_IPS: "${TINIX_DEMO_ALLOWED_IPS:-}"

@@ -1,0 +1,39 @@
+/* Browser acceptance with existing Chromium and Node's built-in WebSocket. No installs. */
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process');
+const root=path.resolve(__dirname,'..'),out=path.join(root,'outputs/product_filter_review'),base='http://127.0.0.1:8088';
+const prefix='qa_ui_flow_'+Date.now(),password=require('node:crypto').randomBytes(24).toString('base64url'),profile=fs.mkdtempSync(path.join(os.tmpdir(),'tinix-ui-')),port=40000+Math.floor(Math.random()*10000);
+const chrome=spawn(require('./chromium_path.cjs').chromiumPath(),['--headless=new','--no-sandbox','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+port,'--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+let ws,seq=0;const pending=new Map(),errors=[],checks=[];fs.mkdirSync(path.join(out,'screenshots'),{recursive:true});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout '+method));},20000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});}
+async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
+async function wait(expression){for(let n=0;n<80;n++){try{if(await evaluate(expression))return;}catch{}await sleep(100);}throw Error('UI wait timeout: '+expression);}
+async function go(url){await send('Page.navigate',{url});await wait('document.readyState === "complete" && !!window.TinixWorkflow');}
+async function click(label,scope='document'){await evaluate(`(()=>{const b=[...${scope}.querySelectorAll('button')].find(x=>x.textContent.trim().split('+').join('').trim()===${JSON.stringify(label)}&&x.offsetParent!==null);if(!b)throw Error('Missing button');b.click();})()`);}
+async function api(url,method='GET',body){return evaluate(`(async()=>{const me=await(await fetch('/api/auth/me')).json();const r=await fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers:{'Content-Type':'application/json',...(me.csrf_token?{'X-CSRF-Token':me.csrf_token}:{})},${body===undefined?'':`body:${JSON.stringify(JSON.stringify(body))},`}});return {status:r.status,data:await r.json()};})()`);}
+async function screenshot(name){const r=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(out,'screenshots',name+'.png'),Buffer.from(r.data,'base64'));}
+(async()=>{try {
+ let pages;for(let n=0;n<60;n++){try{pages=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json();break;}catch{await sleep(100);}}
+ ws=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);if(m.id&&pending.has(m.id)){const p=pending.get(m.id);clearTimeout(p.timer);pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
+ await send('Runtime.enable');await send('Page.enable');await send('Page.addScriptToEvaluateOnNewDocument',{source:`window.liveFilterRequests=[];const original=window.fetch;window.fetch=async (...args)=>{const u=new URL(typeof args[0]==='string'?args[0]:args[0].url,location.href);const r=await original(...args);if(u.pathname==='/api/jobs'){const b=await r.clone().json();window.liveFilterRequests.push({url:u.href,status:r.status,ids:(b.items||[]).map(x=>x.id)});}return r;};`});
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await go(base);await wait("document.querySelector('#jobSalary')?.options.length>2 && document.querySelectorAll('#jobList .job-card').length>0");
+ await evaluate("document.querySelector('#jobQuery').value='nhân viên';document.querySelector('#consumerSearchForm').requestSubmit()");await wait("document.querySelectorAll('#jobList .job-card').length>0");
+ for(const [id,value] of [['jobSalary','10_20'],['jobExperience','1_3'],['jobEducation','đại học']]){
+  const before=await evaluate('window.liveFilterRequests.length');
+  await evaluate(`(()=>{const s=document.querySelector(${JSON.stringify('#'+id)});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await wait(`window.liveFilterRequests.length>${before} && document.querySelectorAll('#jobList .job-card').length>0`);
+ }
+ let first=await evaluate('window.liveFilterRequests.at(-1)');let u=new URL(first.url);for(const k of ['salary_band','experience_band','education'])if(!u.searchParams.get(k))throw Error('Missing filter '+k);
+ const before=await evaluate('window.liveFilterRequests.length');await evaluate("document.querySelector('#jobPager button:last-child').click()");await wait(`window.liveFilterRequests.length>${before} && document.querySelectorAll('#jobList .job-card').length>0`);let second=await evaluate('window.liveFilterRequests.at(-1)');if(first.ids.some(x=>second.ids.includes(x)))throw Error('Page IDs repeat');
+ const views=[];for(const [width,height] of [[1440,1000],[2560,1440],[390,844]]){
+  await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});await evaluate("(()=>{window.scrollTo(0,0);document.querySelector('.filter-other-options').open=true;const d=document.querySelector('.consumer-advanced');if(d)d.open=true;})()");await sleep(200);await screenshot('advanced_live_'+width);
+  const dim=await evaluate('({width:innerWidth,scroll:document.documentElement.scrollWidth})');if(dim.scroll>width+1)throw Error('Overflow '+JSON.stringify(dim));views.push(dim);
+ }
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+ let n=await evaluate('window.liveFilterRequests.length');await evaluate("document.querySelector('#jobSearchMode').value='contains';document.querySelector('#jobSearchMode').dispatchEvent(new Event('change',{bubbles:true}))");await wait(`window.liveFilterRequests.length>${n} && document.querySelectorAll('#jobList .job-card').length>0`);
+ u=new URL((await evaluate('window.liveFilterRequests.at(-1)')).url);if(u.searchParams.get('salary_band')!=='10_20'||u.searchParams.get('education')!=='đại học')throw Error('Mode lost filters');
+ n=await evaluate('window.liveFilterRequests.length');await evaluate("[...document.querySelectorAll('#activeFiltersBar button')].find(x=>x.getAttribute('aria-label')?.startsWith('Bỏ lọc Mức lương')).click()");await wait(`window.liveFilterRequests.length>${n} && document.querySelectorAll('#jobList .job-card').length>0`);u=new URL((await evaluate('window.liveFilterRequests.at(-1)')).url);if(u.searchParams.has('salary_band')||!u.searchParams.has('experience_band'))throw Error('Individual reset failed');
+ n=await evaluate('window.liveFilterRequests.length');await click('Xóa tất cả',"document.querySelector('#activeFiltersBar')");await wait(`window.liveFilterRequests.length>${n} && document.querySelectorAll('#jobList .job-card').length>0`);u=new URL((await evaluate('window.liveFilterRequests.at(-1)')).url);if(['salary_band','experience_band','education'].some(k=>u.searchParams.get(k)))throw Error('Reset failed');
+ if(errors.length)throw Error(JSON.stringify(errors));fs.writeFileSync(path.join(out,'browser_live.json'),JSON.stringify({combined_params:true,page_ids_disjoint:true,mode_preserves:true,individual_and_all_reset:true,viewports:views,js_errors:errors,first,second},null,2));console.log('LIVE_ADVANCED_FILTER_BROWSER_PASS');
+ }finally{ws?.close();chrome.kill();setTimeout(()=>fs.rmSync(profile,{recursive:true,force:true}),500).unref();}
+})().catch(e=>{console.error(e.stack);process.exitCode=1;});

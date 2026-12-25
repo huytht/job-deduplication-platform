@@ -1,0 +1,186 @@
+services:
+  spark-master:
+    profiles: ["standalone"]
+    image: huflit-tinix-m0-spark:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.spark
+      args:
+        TINIX_UID: "${TINIX_UID:-1000}"
+        TINIX_GID: "${TINIX_GID:-1000}"
+    hostname: spark-master
+    command:
+      [
+        "spark-class",
+        "org.apache.spark.deploy.master.Master",
+        "--host",
+        "spark-master",
+        "--port",
+        "7077",
+        "--webui-port",
+        "8080",
+      ]
+    environment:
+      HOME: /tmp
+      SPARK_LOCAL_HOSTNAME: spark-master
+    ports:
+      - "127.0.0.1:18080:8080"
+    mem_limit: 768m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2).read()",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+    stop_grace_period: 15s
+
+  spark-worker-1:
+    profiles: ["standalone"]
+    image: huflit-tinix-m0-spark:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.spark
+      args:
+        TINIX_UID: "${TINIX_UID:-1000}"
+        TINIX_GID: "${TINIX_GID:-1000}"
+    hostname: spark-worker-1
+    command:
+      [
+        "spark-class",
+        "org.apache.spark.deploy.worker.Worker",
+        "spark://spark-master:7077",
+        "--host",
+        "spark-worker-1",
+        "--port",
+        "7078",
+        "--webui-port",
+        "8081",
+        "--cores",
+        "1",
+        "--memory",
+        "1G",
+        "--work-dir",
+        "/tmp/spark-work",
+      ]
+    environment:
+      HOME: /tmp
+      SPARK_LOCAL_HOSTNAME: spark-worker-1
+      SPARK_LOCAL_DIRS: /tmp/spark-local
+    volumes:
+      - ../data:/work/data:ro
+      - ../src:/work/src:ro
+      - ../outputs:/work/outputs
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    mem_limit: 1536m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/', timeout=2).read()",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+    stop_grace_period: 15s
+
+  spark-worker-2:
+    profiles: ["standalone"]
+    image: huflit-tinix-m0-spark:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.spark
+      args:
+        TINIX_UID: "${TINIX_UID:-1000}"
+        TINIX_GID: "${TINIX_GID:-1000}"
+    hostname: spark-worker-2
+    command:
+      [
+        "spark-class",
+        "org.apache.spark.deploy.worker.Worker",
+        "spark://spark-master:7077",
+        "--host",
+        "spark-worker-2",
+        "--port",
+        "7079",
+        "--webui-port",
+        "8081",
+        "--cores",
+        "1",
+        "--memory",
+        "1G",
+        "--work-dir",
+        "/tmp/spark-work",
+      ]
+    environment:
+      HOME: /tmp
+      SPARK_LOCAL_HOSTNAME: spark-worker-2
+      SPARK_LOCAL_DIRS: /tmp/spark-local
+    volumes:
+      - ../data:/work/data:ro
+      - ../src:/work/src:ro
+      - ../outputs:/work/outputs
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    mem_limit: 1536m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/', timeout=2).read()",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+    stop_grace_period: 15s
+
+  spark-client:
+    profiles: ["standalone"]
+    image: huflit-tinix-m0-spark:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.spark
+      args:
+        TINIX_UID: "${TINIX_UID:-1000}"
+        TINIX_GID: "${TINIX_GID:-1000}"
+    hostname: spark-client
+    working_dir: /work
+    env_file:
+      - ../.secrets/spark.env
+    environment:
+      HOME: /tmp
+      PYTHONPATH: /work/src:/work/src/spark
+      PYSPARK_PYTHON: python
+      SPARK_MASTER: spark://spark-master:7077
+      SPARK_DRIVER_HOST: spark-client
+      SPARK_DRIVER_BIND_ADDRESS: 0.0.0.0
+      SPARK_DRIVER_MEMORY: 2g
+      SPARK_EXECUTOR_MEMORY: 768m
+      SPARK_EXECUTOR_CORES: "1"
+      SPARK_MAX_CORES: "2"
+    volumes:
+      - ../data:/work/data:ro
+      - ../src:/work/src:ro
+      - ../outputs:/work/outputs
+    depends_on:
+      spark-master:
+        condition: service_healthy
+      spark-worker-1:
+        condition: service_healthy
+      spark-worker-2:
+        condition: service_healthy
+    mem_limit: 3g

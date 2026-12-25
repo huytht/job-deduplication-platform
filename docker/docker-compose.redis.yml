@@ -1,0 +1,21 @@
+services:
+  redis-cache:
+    image: redis:7.2.3-bookworm
+    pull_policy: never
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 128m
+    # No host ports. Cache is volatile and contains only public GET results.
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  web:
+    image: huflit-tinix-web-cache:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web-cache
+    environment:
+      REDIS_URL: "${TINIX_REDIS_URL:-redis://redis-cache:6379/0}"
+      CACHE_TTL_SECONDS: "60"
+      CACHE_DATA_VERSION: tinix-m1-606878-v1

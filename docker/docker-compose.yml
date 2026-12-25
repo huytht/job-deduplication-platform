@@ -1,0 +1,68 @@
+name: huflit-tinix-m0
+services:
+  mongo:
+    image: mongo:7.0.28
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+    command: ["mongod", "--auth", "--wiredTigerCacheSizeGB", "1"]
+  spark:
+    profiles: ["tools"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.spark
+      args:
+        TINIX_UID: "${TINIX_UID:-1000}"
+        TINIX_GID: "${TINIX_GID:-1000}"
+    working_dir: /work
+    env_file:
+      - ../.secrets/spark.env
+    environment:
+      HOME: /tmp
+    volumes:
+      - ../data:/work/data:ro
+      - ../src:/work/src:ro
+      - ../docs:/work/docs
+      - ../outputs:/work/outputs
+  r:
+    profiles: ["tools"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.r
+      target: analysis
+    working_dir: /work
+    environment:
+      HOME: /tmp
+      RENV_CONFIG_AUTOLOADER_ENABLED: "FALSE"
+    volumes:
+      - ..:/work
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.r
+      target: web
+    user: "${TINIX_UID:-1000}:${TINIX_GID:-1000}"
+    env_file:
+      - ../.secrets/web.env
+      - ../.secrets/proxy.env
+    environment:
+      HOME: /tmp
+      RENV_CONFIG_AUTOLOADER_ENABLED: "FALSE"
+    volumes:
+      - ../src:/work/src:ro
+      - ../outputs:/work/outputs
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8088:8088"
+    command: ["uvicorn", "src.web.app:app", "--host", "0.0.0.0", "--port", "8088", "--workers", "1"]
+
+volumes:
+  mongo_data:

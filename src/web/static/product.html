@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1488db">
+  <title>Cổng Việc Làm · Khám phá việc làm và gửi tin tuyển dụng</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/product.css">
+  <link rel="stylesheet" href="/static/workflow.css">
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <script src="/static/workflow.js" defer></script>
+  <script src="/static/dashboard.js" defer></script>
+  <script src="/static/product.js" defer></script>
+</head>
+<body class="workspace-user">
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
+      <a class="brand" id="brandLink" href="/#discover" aria-label="Cổng Việc Làm, khám phá công việc">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <span class="brand-copy"><strong>Cổng Việc Làm</strong><small id="brandSub">Tra cứu &amp; gửi tin</small></span>
+      </a>
+      <div class="sidebar-divider"></div>
+      <nav id="primaryNav" class="primary-nav" aria-label="Các khu vực"></nav>
+      <div class="sidebar-bottom" id="sidebarBottom">
+        <div class="history-note">
+          <span class="history-dot" aria-hidden="true"></span>
+          <span>Tin tham khảo<br><strong>2022–2026</strong></span>
+        </div>
+        <p class="sidebar-footnote">Nguồn bộ dữ liệu Tinix (2022–2026), tách riêng với tin mới gửi.</p>
+      </div>
+    </aside>
+    <div id="mobileBackdrop" class="mobile-backdrop" hidden></div>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <button id="mobileNavToggle" class="icon-button mobile-nav-toggle" type="button" aria-label="Mở điều hướng" aria-controls="sidebar" aria-expanded="false">
+            <span class="menu-glyph" aria-hidden="true"></span>
+          </button>
+          <a class="consumer-brand" href="/#discover" aria-label="Cổng Việc Làm, trang chủ">
+            <span class="consumer-brand-mark" aria-hidden="true">V</span>
+            <strong>Cổng Việc Làm</strong>
+          </a>
+          <nav id="consumerNav" class="consumer-nav" aria-label="Điều hướng người dùng"></nav>
+          <div class="topbar-context">
+            <span class="context-kicker" id="contextKicker">DỮ LIỆU THAM KHẢO</span>
+            <span class="context-name" id="contextName">Nguồn tham khảo từ bộ dữ liệu Tinix (2022–2026)</span>
+          </div>
+          <div class="topbar-actions">
+            <a class="research-link" id="researchLink" href="/research" hidden>Phân tích kỹ thuật <span aria-hidden="true">↗</span></a>
+            <div class="user-area" id="userArea"></div>
+          </div>
+        </div>
+      </header>
+
+      <main id="appContent" class="page-content" tabindex="-1"></main>
+      <footer id="siteFooter" class="site-footer" aria-label="Thông tin Cổng Việc Làm"></footer>
+      <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+    </div>
+  </div>
+
+  <dialog id="loginDialog" class="dialog-card" aria-labelledby="loginTitle">
+    <form id="loginForm" class="dialog-form" novalidate>
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">TRUY CẬP TÀI KHOẢN</p>
+          <h2 id="loginTitle">Đăng nhập</h2>
+        </div>
+        <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Đóng">×</button>
+      </div>
+      <p class="dialog-description">Đăng nhập để lưu việc làm, gửi tin tuyển dụng và theo dõi trạng thái duyệt.</p>
+      <label class="field-label" for="loginUsername">Tên đăng nhập</label>
+      <input id="loginUsername" name="username" autocomplete="username" required maxlength="100" placeholder="Ví dụ: nguyen.van.a">
+      <label class="field-label" for="loginPassword">Mật khẩu</label>
+      <div class="password-input-wrap">
+        <input id="loginPassword" name="password" type="password" autocomplete="current-password" required placeholder="Nhập mật khẩu">
+        <button class="password-toggle" type="button" data-toggle-password="loginPassword" aria-label="Hiện mật khẩu">Hiện</button>
+      </div>
+      <section id="demoLoginPanel" class="demo-login-panel" aria-label="Đăng nhập nhanh để trình diễn" hidden>
+        <strong>Đăng nhập nhanh · Demo</strong>
+        <p>Chọn vai trò để trải nghiệm trên máy trình diễn. Tài khoản mẫu dùng chung dữ liệu ứng dụng.</p>
+        <div id="demoLoginButtons" class="demo-login-buttons"></div>
+      </section>
+      <p class="form-error" id="loginError" role="alert" hidden></p>
+      <div class="dialog-actions dialog-actions-stack">
+        <button class="button button-primary button-wide" type="submit">Đăng nhập</button>
+        <p class="dialog-switch-note">Chưa có tài khoản? <button class="inline-link-button" id="switchToRegister" type="button">Đăng ký tài khoản</button></p>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="passwordDialog" class="dialog-card" aria-labelledby="passwordTitle">
+    <form id="passwordForm" class="dialog-form" novalidate>
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">BẢO MẬT TÀI KHOẢN</p>
+          <h2 id="passwordTitle">Đổi mật khẩu</h2>
+        </div>
+        <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Đóng">×</button>
+      </div>
+      <label class="field-label" for="currentPassword">Mật khẩu hiện tại</label>
+      <div class="password-input-wrap">
+        <input id="currentPassword" name="current_password" type="password" autocomplete="current-password" required>
+        <button class="password-toggle" type="button" data-toggle-password="currentPassword" aria-label="Hiện mật khẩu hiện tại">Hiện</button>
+      </div>
+      <label class="field-label" for="newPassword">Mật khẩu mới</label>
+      <div class="password-input-wrap">
+        <input id="newPassword" name="new_password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>
+        <button class="password-toggle" type="button" data-toggle-password="newPassword" aria-label="Hiện mật khẩu mới">Hiện</button>
+      </div>
+      <p class="field-hint">Dùng từ 10 đến 128 ký tự.</p>
+      <p class="form-error" id="passwordError" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" type="button" data-close-dialog>Hủy</button>
+        <button class="button button-primary" type="submit">Cập nhật mật khẩu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="createUserDialog" class="dialog-card" aria-labelledby="createUserTitle">
+    <form id="createUserForm" class="dialog-form" novalidate>
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">QUẢN TRỊ TÀI KHOẢN</p>
+          <h2 id="createUserTitle">Tạo tài khoản</h2>
+        </div>
+        <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Đóng">×</button>
+      </div>
+      <label class="field-label" for="newDisplayName">Tên hiển thị</label>
+      <input id="newDisplayName" name="display_name" required maxlength="120" placeholder="Ví dụ: Nhân viên rà soát">
+      <label class="field-label" for="newUsername">Tên đăng nhập</label>
+      <input id="newUsername" name="username" autocomplete="off" required maxlength="100" placeholder="Chỉ gồm a–z, 0–9, ., _, -">
+      <label class="field-label" for="newUserRole">Vai trò</label>
+      <select id="newUserRole" name="role">
+        <option value="viewer">Người xem</option>
+        <option value="reviewer">Người rà soát</option>
+        <option value="publisher">Người xuất bản</option>
+        <option value="admin">Quản trị viên</option>
+      </select>
+      <label class="field-label" for="newUserPassword">Mật khẩu khởi tạo</label>
+      <div class="password-input-wrap">
+        <input id="newUserPassword" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>
+        <button class="password-toggle" type="button" data-toggle-password="newUserPassword" aria-label="Hiện mật khẩu khởi tạo">Hiện</button>
+      </div>
+      <p class="field-hint">Tối thiểu 10 ký tự. Người dùng nên đổi mật khẩu sau khi đăng nhập.</p>
+      <p class="form-error" id="createUserError" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" type="button" data-close-dialog>Hủy</button>
+        <button class="button button-primary" type="submit">Tạo tài khoản</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" class="dialog-card confirm-dialog" aria-labelledby="confirmTitle">
+    <div class="dialog-form">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow" id="confirmEyebrow">XÁC NHẬN THAO TÁC</p>
+          <h2 id="confirmTitle">Xác nhận</h2>
+        </div>
+        <button class="icon-button dialog-close" type="button" id="confirmCloseBtn" aria-label="Đóng">×</button>
+      </div>
+      <p class="dialog-description" id="confirmMessage"></p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" type="button" id="confirmCancelBtn">Hủy</button>
+        <button class="button button-primary" type="button" id="confirmAcceptBtn">Xác nhận</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="jobDialog" class="dialog-card detail-dialog detail-drawer" aria-labelledby="jobDialogTitle">
+    <div id="jobDialogBody" class="detail-dialog-body"></div>
+  </dialog>
+
+  <dialog id="workflowDialog" class="dialog-card detail-dialog" aria-labelledby="workflowDialogTitle">
+    <div id="workflowDialogBody" class="detail-dialog-body"></div>
+  </dialog>
+
+  <dialog id="infoDialog" class="dialog-card detail-dialog info-dialog" aria-labelledby="infoDialogTitle">
+    <div id="infoDialogBody" class="detail-dialog-body"></div>
+  </dialog>
+
+  <dialog id="publishDialog" class="dialog-card" aria-labelledby="publishTitle">
+    <div class="dialog-form">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">TẠO BẢN XUẤT BẢN</p>
+          <h2 id="publishTitle">Chạy tổng hợp và xuất biểu đồ?</h2>
+        </div>
+        <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Đóng">×</button>
+      </div>
+      <p class="dialog-description">Hệ thống sẽ tổng hợp các quyết định rà soát đã lưu, tạo tệp CSV và biểu đồ mới. Kết quả hiện hành vẫn được giữ cho đến khi hoàn tất.</p>
+      <p class="form-error" id="publishError" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" type="button" data-close-dialog>Hủy</button>
+        <button class="button button-primary" id="confirmPublish" type="button">Bắt đầu xuất bản</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,57 @@
+# Credentials and local configuration
+.secrets/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Source data, generated results, indexes and model artifacts
+/data/
+/outputs/
+/backups/
+/.backups/
+/report_backups/
+/report_review/
+*.parquet
+*.sqlite
+*.sqlite3
+*.db
+*.rds
+*.RData
+*.rda
+*.pkl
+*.pickle
+*.zip
+
+# Python, R, Node and editor caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.Rhistory
+.Ruserdata
+.Rproj.user/
+renv/library/
+renv/staging/
+node_modules/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.toc
+*.lof
+*.lot
+*.out
+*.synctex.gz

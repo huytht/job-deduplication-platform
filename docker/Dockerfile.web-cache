@@ -1,0 +1,4 @@
+# Small reproducible layer over the existing course Web/R image.
+FROM huflit-tinix-m0-web:latest AS web
+USER root
+RUN /opt/tinix-web/bin/pip install --no-cache-dir redis==5.2.1

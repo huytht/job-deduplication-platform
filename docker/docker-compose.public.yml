@@ -1,0 +1,35 @@
+services:
+  public-gateway:
+    profiles: ["public-demo"]
+    image: huflit-tinix-m0-spark:latest
+    pull_policy: never
+    command: ["python", "/work/src/web/public_gateway.py"]
+    env_file:
+      - ../.secrets/proxy.env
+    volumes:
+      - ../src/web/public_gateway.py:/work/src/web/public_gateway.py:ro
+    ports:
+      - "127.0.0.1:18088:8080"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    depends_on:
+      - web
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/',timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  public-tunnel:
+    profiles: ["public-demo"]
+    image: cloudflare/cloudflared:latest
+    pull_policy: never
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://public-gateway:8080"]
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    depends_on:
+      public-gateway:
+        condition: service_healthy

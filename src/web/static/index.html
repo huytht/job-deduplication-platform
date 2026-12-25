@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phát hiện và hợp nhất tin tuyển dụng trùng lặp trên dữ liệu Tinix bằng PySpark</title>
+  <meta name="theme-color" content="#1488db">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <p><a href="/">← Quay về Cổng Việc Làm</a> · Phân tích kỹ thuật và thực nghiệm</p>
+    <div class="header-top">
+      <div class="title-block">
+        <span class="brand">PHÂN TÍCH DỮ LIỆU TINIX</span>
+        <h1>Phát hiện và hợp nhất tin tuyển dụng trùng lặp</h1>
+      </div>
+      <div id="headerMeta" class="header-meta" aria-label="Trạng thái hệ thống">
+        <span class="pill pill-ready">Sẵn sàng</span>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Khu vực làm việc">
+      <button id="overviewTab" type="button" role="tab" aria-pressed="true">Tổng quan Tự động hóa</button>
+      <button id="clustersTab" type="button" role="tab" aria-pressed="false">Khám phá Cụm Tự động</button>
+      <button id="benchmarkTab" type="button" role="tab" aria-pressed="false">MLlib, Đồ thị &amp; Mở rộng</button>
+      <button id="statsTab" type="button" role="tab" aria-pressed="false">Thống kê R &amp; Thị trường</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <p id="message" role="status"></p>
+
+    <!-- TAB 1: TỔNG QUAN TỰ ĐỘNG HÓA -->
+    <section id="overviewPanel" class="panel-stack">
+      <div id="overviewKpis" class="kpi-grid"></div>
+
+      <div class="visual-row">
+        <article class="card">
+          <div class="card-head compact">
+            <h2>Phễu tự động hóa 4 tầng (606.878 → 478.693)</h2>
+            <span class="pill pill-primary">Khử 21,12% tin lặp</span>
+          </div>
+          <div id="funnelChart" class="bar-chart"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head compact">
+            <h2>Phân luồng tự động MLlib trên 1.113.112 cặp thật</h2>
+            <span id="skewBadge" class="pill pill-ok">0 gộp nhầm review_needed</span>
+          </div>
+          <div id="mlTriageVisual" class="bar-chart"></div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-head compact">
+          <h2>Truy cập nhanh cụm hợp nhất &amp; ngoại lệ kiểm chứng</h2>
+          <div class="quick-links">
+            <button id="goGuardedClustersBtn" type="button" class="primary">Cụm bị chặn bắc cầu</button>
+            <button id="goItClustersBtn" type="button">Cụm IT phần mềm</button>
+            <button id="goBorderlineBtn" type="button">Ngoại lệ giáp ranh · Duyệt tin nghi trùng</button>
+            <button id="goStatsBtn" type="button">Biểu đồ R &amp; Thị trường</button>
+          </div>
+        </div>
+        <div id="demoCases" class="demo-grid"></div>
+      </article>
+    </section>
+
+    <!-- TAB 2: KHÁM PHÁ CỤM TỰ ĐỘNG (+ NGĂN NGOẠI LỆ GIÁP RANH) -->
+    <section id="clustersPanel" class="panel-stack" hidden>
+      <div class="card mode-bar">
+        <div class="mode-switch" role="group" aria-label="Chế độ xem cụm hoặc ngoại lệ">
+          <button id="modeClustersBtn" type="button" class="primary">Cụm hợp nhất tự động (Graph + Exact)</button>
+          <button id="modeBorderlineBtn" type="button">Ngoại lệ giáp ranh · Duyệt tin nghi trùng</button>
+        </div>
+        <div id="clusterTopBadges" class="summary-strip"></div>
+      </div>
+
+      <!-- Chế độ chính: Cụm hợp nhất tự động -->
+      <div id="clusterExplorerView">
+        <form id="clusterFilters" class="card filter-bar">
+          <label>Công ty<input name="company" type="search" placeholder="Tìm theo tên công ty..."></label>
+          <label>Loại cụm
+            <select name="cluster_type">
+              <option value="all">Tất cả loại cụm</option>
+              <option value="graph_near">Đồ thị gần trùng (LSH + Luật)</option>
+              <option value="graph_and_exact">Kết hợp Exact Hash + Đồ thị</option>
+              <option value="exact_only">Chỉ Exact Hash (SHA-256)</option>
+            </select>
+          </label>
+          <label>Kích thước tối thiểu
+            <select name="min_size">
+              <option value="2">≥ 2 tin</option>
+              <option value="5">≥ 5 tin</option>
+              <option value="10">≥ 10 tin</option>
+              <option value="25">≥ 25 tin</option>
+            </select>
+          </label>
+          <label class="check"><input name="has_it" type="checkbox" value="true"> Chỉ cụm IT phần mềm</label>
+          <label class="check"><input name="chain_guarded" type="checkbox" value="true"> Đã chặn bắc cầu</label>
+          <div class="filter-actions">
+            <button type="submit" class="primary">Lọc cụm</button>
+            <button id="resetClusterFilterBtn" type="button" class="chip-btn">Đặt lại</button>
+          </div>
+        </form>
+
+        <div class="workspace">
+          <aside class="card queue-pane">
+            <div class="queue-head">
+              <h2 id="clusterQueueTitle">Cụm hợp nhất</h2>
+              <div id="clusterQueueSummary" class="queue-summary"></div>
+            </div>
+            <div id="clusterQueue" class="scroll-list"></div>
+          </aside>
+          <section id="clusterDetail" class="card detail-pane" aria-label="Chi tiết cụm hợp nhất tự động">
+            <p class="muted">Chọn một cụm ở danh sách bên trái để xem tin đại diện tự động chọn và các tin trùng đã gộp.</p>
+          </section>
+        </div>
+      </div>
+
+      <!-- Chế độ phụ: Ngoại lệ giáp ranh (bảo toàn 100% E2E đối chiếu cặp IT) -->
+      <div id="borderlineReviewView" hidden>
+        <form id="filters" class="card filter-bar">
+          <label>Lượt chạy<select name="run_id" id="runs"></select></label>
+          <label>Thuật toán
+            <select name="algorithm">
+              <option value="all">Tất cả</option>
+              <option value="high">Nghi trùng cao</option>
+              <option value="review_needed">Cần xem lại</option>
+            </select>
+          </label>
+          <label>Trạng thái rà soát
+            <select name="review">
+              <option value="pending">Chờ rà soát</option>
+              <option value="all">Tất cả</option>
+              <option value="merged">Đã gộp</option>
+              <option value="kept_separate">Giữ riêng</option>
+              <option value="uncertain">Chưa đủ thông tin</option>
+            </select>
+          </label>
+          <label>Công ty<input name="company" type="search" placeholder="Lọc theo công ty"></label>
+          <label class="check"><input name="cross" type="checkbox" value="true"> Chéo ngành</label>
+          <div class="filter-actions">
+            <button type="submit" class="primary">Lọc</button>
+            <button id="demoCase1Btn" type="button" class="chip-btn">Ca 1 · CITEK</button>
+            <button id="demoCase2Btn" type="button" class="chip-btn">Ca 2 · LYNKID</button>
+          </div>
+        </form>
+
+        <div class="workspace">
+          <aside class="card queue-pane">
+            <div class="queue-head">
+              <h2 id="queueTitle">Cặp giáp ranh</h2>
+              <div id="queueSummary" class="queue-summary"></div>
+            </div>
+            <div id="queue" class="scroll-list"></div>
+          </aside>
+          <section id="detail" class="card detail-pane" aria-label="So sánh hai tin">
+            <p class="muted">Chọn một cặp trong danh sách hoặc mở nhanh Ca 1 (CITEK) / Ca 2 (LYNKID).</p>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: MLLIB, ĐỒ THỊ & MỞ RỘNG -->
+    <section id="benchmarkPanel" class="panel-stack" hidden>
+      <div id="benchSummaryPills" class="summary-strip"></div>
+      <div id="benchmarkCharts" class="fig-grid"></div>
+
+      <details class="card data-drawer">
+        <summary>Xem chi tiết bảng số liệu MLlib, Đồ thị &amp; Mở rộng 5 quy mô</summary>
+        <div id="benchmarkDataTables" class="drawer-body"></div>
+      </details>
+    </section>
+
+    <!-- TAB 4: THỐNG KÊ R & THỊ TRƯỜNG -->
+    <section id="statsPanel" class="panel-stack" hidden>
+      <div id="rCharts" class="fig-grid"></div>
+
+      <article class="card">
+        <div class="card-head compact">
+          <h2>Phân tích 1.000 doanh nghiệp hàng đầu (sau khử trùng tự động)</h2>
+          <span id="companyStatsBadge" class="pill pill-primary">109.320 cụm công ty</span>
+        </div>
+        <form id="companyFilters" class="filter-bar">
+          <label>Tìm doanh nghiệp<input name="q" type="search" placeholder="Nhập tên công ty..."></label>
+          <label>Sắp xếp theo
+            <select name="sort">
+              <option value="n_raw">Tổng tin gốc</option>
+              <option value="total_dup_rate">Tỷ lệ trùng tự động</option>
+              <option value="n_removed">Số tin đã gộp</option>
+            </select>
+          </label>
+          <label class="check"><input name="agency_only" type="checkbox" value="true"> Chỉ đơn vị tuyển hộ (agency)</label>
+          <div class="filter-actions">
+            <button type="submit" class="primary">Xem</button>
+          </div>
+        </form>
+        <div id="companyList" class="company-list"></div>
+      </article>
+
+      <details class="card data-drawer">
+        <summary>Xem chi tiết bảng mô hình GLM, K-Means, Biến dạng thị trường 3 tầng &amp; Kiểm định R</summary>
+        <div id="rDataTables" class="drawer-body"></div>
+      </details>
+
+      <details class="card data-drawer">
+        <summary>Xuất bản bản chụp đối chứng R từ ngoại lệ giáp ranh (tương thích Mốc 3)</summary>
+        <div class="drawer-body">
+          <div class="card-head compact">
+            <span class="muted">Tổng hợp MongoDB trước/sau quyết định ngoại lệ và dựng PNG từ R.</span>
+            <button id="publish" type="button" class="primary">Xuất bản &amp; Cập nhật biểu đồ R</button>
+          </div>
+          <div id="stats"></div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <dialog id="lightbox" aria-label="Phóng to biểu đồ R">
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <strong id="lightboxTitle">Biểu đồ</strong>
+        <button id="lightboxClose" type="button">Đóng</button>
+      </div>
+      <img id="lightboxImg" alt="">
+    </div>
+  </dialog>
+</body>
+</html>
