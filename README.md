@@ -81,6 +81,19 @@ Web cục bộ: `http://127.0.0.1:8088`. MongoDB được bind tại `127.0.0.1:
 
 Tên project Compose `job-deduplication-platform` tách network và volume khỏi môi trường khác. Các cổng phải còn trống. Chỉ khởi động container chưa đủ để tái tạo toàn bộ dữ liệu phục vụ; không cần chạy lại benchmark khi các đầu ra hợp lệ đã có.
 
+## Chạy Web trên máy ít RAM
+
+Sau khi đã chuẩn bị MongoDB, chỉ mục SQLite và tài khoản dịch vụ, dùng thêm cấu hình sau trong cùng project Compose đang chứa dữ liệu. Giữ nguyên tùy chọn `-p` nếu đã dùng khi nạp dữ liệu.
+
+```bash
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.redis.yml \
+  -f docker/docker-compose.small.yml up -d mongo redis-cache web
+```
+
+Cấu hình này giới hạn MongoDB ở 768 MiB, Web ở 640 MiB và Redis ở 96 MiB. Tổng hạn mức CPU là 2 vCPU. Web dùng một tiến trình Uvicorn với tối đa 4 tác vụ đồng bộ qua AnyIO. Không chạy tác vụ Spark trong cấu hình phục vụ này. Hệ điều hành, Docker và proxy cần thêm RAM ngoài hạn mức container.
+
+Web đọc các chỉ mục sẵn có trong `outputs/search_index`, `outputs/product_job_filters` và `outputs/canonical_serving`. Truy vấn chỉ có bộ lọc nâng cao lấy ID từ chỉ mục theo nhóm giá trị trước khi đọc nội dung từ MongoDB. Chế độ tìm trong nội dung có từ khóa vẫn sử dụng MongoDB. Web lưu các lựa chọn bộ lọc chung trong bộ nhớ theo phiên chỉ mục. Khi thay dữ liệu, xuất phiên bất biến mới và chuyển tệp `current.json` tương ứng. Khởi động lại Web để loại cả phản hồi Redis thuộc phiên trước.
+
 ## Kiểm thử và kết quả
 
 `tests/` có kiểm thử unit, fixture Spark/R, quyền MongoDB, HTTP tìm kiếm/BM25, luồng nghiệp vụ và trình duyệt. Các phép thử live cần dữ liệu và dịch vụ đã khởi tạo. Bộ E2E có ghi dữ liệu thử rồi hoàn nguyên; không chạy tùy tiện trên môi trường đang có người sử dụng. Chromium có thể chỉ định bằng `TINIX_CHROMIUM_PATH`.

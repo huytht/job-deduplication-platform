@@ -7,6 +7,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from bson import ObjectId
@@ -229,7 +230,8 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             raise HTTPException(422,"Phiên ánh xạ đã thay đổi. Tìm lại từ trang đầu.")
         if representative_only and not title_index.mapping.manifest():
             raise HTTPException(503,"Bộ lọc tin đại diện chưa sẵn sàng.")
-        page_scope = scope_key(title_index.manifest() or {"run_id":"mongo-historical"},q,company,location,industry,year,salary_band,experience_band,education,representative_only,mapping_run_id)+":"+search_mode+":"+q.strip().casefold()
+        manifest = title_index.manifest()
+        page_scope = scope_key(manifest or {"run_id":"mongo-historical"},q,company,location,industry,year,salary_band,experience_band,education,representative_only,mapping_run_id)+":"+search_mode+":"+q.strip().casefold()
         import hashlib
         page_scope=hashlib.sha256(page_scope.encode()).hexdigest()[:24]
         def page_cursor(job_id): return cursor_encode(page_scope,0,int(job_id))
@@ -241,34 +243,42 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
         fetch_window = limit * (1 + effective_peek) + 1
         query: dict[str, Any] = {}
         advanced=dict(salary_band=salary_band,experience_band=experience_band,education=education)
-        if any(advanced.values()):
-            try:query.update(title_index.job_filters.mongo_predicates(**advanced))
-            except ValueError as error:raise HTTPException(422,str(error)) from error
-            except (OSError,sqlite3.Error):raise HTTPException(503,"Bộ lọc lương, kinh nghiệm và học vấn chưa sẵn sàng.")
-        if q.strip():
-            escaped = re.escape(q.strip())
-            query["$or"] = [
-                {"job_title": {"$regex": escaped, "$options": "i"}},
-                {"company_name": {"$regex": escaped, "$options": "i"}},
-                {"job_description": {"$regex": escaped, "$options": "i"}},
-            ]
-        if company.strip():
-            query["company_name"] = {"$regex": re.escape(company.strip()), "$options": "i"}
-        if location.strip():
-            query["location"] = {"$regex": re.escape(location.strip()), "$options": "i"}
-        if industry.strip():
-            try:
-                variants = title_index.industry_aliases(industry)
-            except (OSError, sqlite3.Error):
+        # A structured-only request has no Mongo text/regex semantics. Resolve
+        # it on the immutable index and retain the original contains page shape.
+        structured = (
+            search_mode == "contains" and manifest is not None
+            and not (q.strip() or company.strip() or location.strip())
+            and (any(advanced.values()) or representative_only)
+        )
+        if search_mode == "contains" and not structured:
+            if any(advanced.values()):
+                try:query.update(title_index.job_filters.mongo_predicates(**advanced))
+                except ValueError as error:raise HTTPException(422,str(error)) from error
+                except (OSError,sqlite3.Error):raise HTTPException(503,"Bộ lọc lương, kinh nghiệm và học vấn chưa sẵn sàng.")
+            if q.strip():
+                escaped = re.escape(q.strip())
+                query["$or"] = [
+                    {"job_title": {"$regex": escaped, "$options": "i"}},
+                    {"company_name": {"$regex": escaped, "$options": "i"}},
+                    {"job_description": {"$regex": escaped, "$options": "i"}},
+                ]
+            if company.strip():
+                query["company_name"] = {"$regex": re.escape(company.strip()), "$options": "i"}
+            if location.strip():
+                query["location"] = {"$regex": re.escape(location.strip()), "$options": "i"}
+            if industry.strip():
                 try:
-                    variants = aliases_for(industry, db.jobs_raw.distinct("job_industry", maxTimeMS=1000))
-                except PyMongoError as error:
-                    raise HTTPException(503, "Bộ lọc ngành nghề hiện chưa tải được.") from error
-            query["job_industry"] = {"$in": variants}
-        if year is not None:
-            query["year"] = year
-        if after is not None and (search_mode != "bm25" or not q.strip()):
-            query["_id"] = {"$gt": page_after}
+                    variants = title_index.industry_aliases(industry)
+                except (OSError, sqlite3.Error):
+                    try:
+                        variants = aliases_for(industry, db.jobs_raw.distinct("job_industry", maxTimeMS=1000))
+                    except PyMongoError as error:
+                        raise HTTPException(503, "Bộ lọc ngành nghề hiện chưa tải được.") from error
+                query["job_industry"] = {"$in": variants}
+            if year is not None:
+                query["year"] = year
+            if after is not None:
+                query["_id"] = {"$gt": page_after}
         index_meta = None
         ranked_rows = None
         rank_scope = None
@@ -286,12 +296,19 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
                 raise HTTPException(422, str(error)) from error
             except (OSError, sqlite3.Error):
                 raise HTTPException(503, "Xếp hạng tìm kiếm đang bận. Chọn tìm đủ từ hoặc thử lại sau.")
-        elif search_mode in ("title_terms", "bm25"):
+        elif structured or search_mode in ("title_terms", "bm25"):
             try:
-                all_ids, index_meta = title_index.search(
-                    q=q, company=company, location=location, industry=industry, year=year, after=page_after, limit=fetch_window, representative_only=representative_only, **advanced
+                matches, index_meta = title_index.search(
+                    q="" if structured else q, company="" if structured else company,
+                    location="" if structured else location, industry=industry.strip() if structured else industry,
+                    year=year, after=page_after, limit=limit + 1 if structured else fetch_window,
+                    representative_only=representative_only, **advanced
                 )
-                ids = all_ids[:limit]
+                if structured:
+                    ids = matches
+                else:
+                    all_ids = matches
+                    ids = matches[:limit]
                 query = {"_id": {"$in": ids}}
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
@@ -384,7 +401,7 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             "items": items,
             "next_cursor": next_cursor,
             "search_semantics": search_mode,
-            "index_run": index_meta["run_id"] if index_meta else None,
+            "index_run": index_meta["run_id"] if index_meta and not structured else None,
         }
         if peek_pages > 0:
             payload["page_cursors"] = page_cursors
@@ -405,8 +422,7 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
         except (OSError,sqlite3.Error):
             return {"title_index_available":False,"industry_counts":{},"locations":[]}
 
-    @router.get("/api/jobs-filters")
-    def job_filters():
+    def load_job_filters():
         if filters_path.is_file():
             try:
                 payload = json.loads(filters_path.read_text(encoding="utf-8"))
@@ -434,6 +450,43 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             "industries": sorted(index_data["industry_counts"]) if index_data.get("title_index_available") else grouped_industries(industries)[0],
             "years": sorted({int(value) for value in years if isinstance(value, (int, float)) and not isinstance(value, bool)}),
         }
+
+    # Only the public, data-derived options are shared. Serialize the first
+    # load to avoid re-parsing every historical location on simultaneous opens.
+    filter_lock = Lock()
+    cached_options = None
+    cached_version = None
+
+    def filter_version():
+        try:
+            meta = title_index.manifest()
+            if not meta:
+                return None
+            index = title_index.root / "runs" / meta["run_id"]
+            filters = title_index.job_filters.snapshot()
+            files = (filters_path, title_index.root / "current.json",
+                     title_index.job_filters.root / "current.json",
+                     index / "manifest.json", index / "search.sqlite3",
+                     filters / "manifest.json", filters / "filters.sqlite3")
+            return tuple((st.st_ino, st.st_mtime_ns, st.st_size)
+                         for st in (path.stat() for path in files))
+        except OSError:
+            return None
+
+    @router.get("/api/jobs-filters")
+    def job_filters():
+        nonlocal cached_version, cached_options
+        version = filter_version()
+        if version is None:
+            return load_job_filters()
+        with filter_lock:
+            if version == cached_version:
+                return cached_options
+            options = load_job_filters()
+            if (options["title_index_available"]
+                    and options["advanced_filters_available"] and filter_version() == version):
+                cached_version, cached_options = version, options
+            return options
 
     @router.get("/api/jobs/{job_id}")
     def job_detail(job_id: int):

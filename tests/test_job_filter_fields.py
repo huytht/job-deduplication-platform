@@ -52,6 +52,35 @@ class FilterFieldsTests(unittest.TestCase):
         c=self.fixture();kwargs=dict(q='python',salary_band='20_30',education='ĐẠI HỌC',limit=2)
         sql,v=SearchIndex.statement(**kwargs);self.assertEqual([r[0] for r in c.execute(sql,v)],[4,5])
         sql,v=SearchIndex.statement(**kwargs,after=5);self.assertEqual([r[0] for r in c.execute(sql,v)],[6])
+    def test_browse_matches_scan_for_combined_filters_and_pages(self):
+        db = self.fixture()
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE INDEX jobfilters.member_filter ON members(field,band,job_id);
+            ATTACH ':memory:' AS canonicalmap;
+            CREATE TABLE canonicalmap.mapping(id INTEGER PRIMARY KEY,is_auto_canonical INT);
+            INSERT INTO canonicalmap.mapping SELECT job_id,job_id%2 FROM jobs;
+            INSERT INTO jobfilters.members VALUES (4,'experience_band','1_3'),
+                (5,'experience_band','1_3'),(6,'experience_band','3_5');
+            UPDATE jobs SET industry='it' WHERE job_id=5;
+        """)
+        for fields in (
+            dict(experience_band='1_3'),
+            dict(education='ĐẠI HỌC', experience_band='1_3'),
+            dict(salary_band='20_30', education='ĐẠI HỌC', experience_band='1_3'),
+            dict(salary_band='20_30', representative_only=True),
+            dict(salary_band='unknown'),
+        ):
+            for after in (0, 4, 6):
+                args = dict(fields, year=2024, industry='IT', industry_values=['IT','it'],
+                            after=after, limit=2)
+                query, values = SearchIndex.statement(**args)
+                reference = SearchIndex.statement(**args, scan=True)
+                self.assertEqual(db.execute(query, values).fetchall(),
+                                 db.execute(*reference).fetchall())
+                plan = db.execute('EXPLAIN QUERY PLAN ' + query, values).fetchall()
+                self.assertTrue(any('member_filter' in r[-1] for r in plan), plan)
+
     def test_bm25_filter_and_scope(self):
         c=self.fixture();meta={'run_id':'test','rows':6,'title_average_length':1}
         rows,scope=ranked_search(c,meta,'python',salary_band='20_30',limit=2)

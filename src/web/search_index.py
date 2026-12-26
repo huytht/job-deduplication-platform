@@ -1,5 +1,6 @@
 """Read-only serving adapter for Spark-generated historical title postings."""
-from src.web.industry_labels import aliases_for
+from src.web.industry_labels import clean_label, industry_key
+from threading import Lock
 import json
 from pathlib import Path
 import re
@@ -15,6 +16,9 @@ class SearchIndex:
         self.mapping=CanonicalMapping(self.root.parent/"canonical_serving")
         from src.web.job_filter_fields import JobFilterFields
         self.job_filters=JobFilterFields(self.root.parent/'product_job_filters')
+        self._industry_lock = Lock()
+        self._industry_run = None
+        self._aliases = {}
 
     def manifest(self):
         try:
@@ -39,12 +43,27 @@ class SearchIndex:
         keys=terms(q)
         if len(keys)>8:raise ValueError('Nhập tối đa 8 từ khóa tiêu đề hoặc chọn tìm trong nội dung.')
         values=[];clauses=['j.job_id > ?'];tail=[int(after or 0)]
+        order_by = 'j.job_id'
         if scan:
             source='jobs j'
             for key in keys:clauses.append('instr(j.title_terms,?) > 0');tail.append(' '+key+' ')
         elif keys:
             hits=' INTERSECT '.join('SELECT job_id FROM postings WHERE term=?' for _ in keys)
             source=f'jobs j JOIN ({hits}) hits ON hits.job_id=j.job_id';values.extend(keys)
+        elif salary_band or education or experience_band:
+            # Start with the ordered (field, band, job_id) index. A salary band
+            # is considerably more selective than a typical experience band.
+            from src.web.job_filter_fields import normalized
+            if salary_band:
+                field, band, salary_band = 'salary_band', salary_band, ''
+            elif education:
+                field, band, education = 'education', normalized(education), ''
+            else:
+                field, band, experience_band = 'experience_band', experience_band, ''
+            source = 'jobfilters.members m CROSS JOIN jobs j ON j.job_id=m.job_id'
+            clauses = ['m.field=?', 'm.band=?', 'm.job_id > ?']
+            values.extend((field, band))
+            order_by = 'm.job_id'
         else:source='jobs j'
         for name,value in [('company_key',company),('location_key',location)]:
             if value:
@@ -59,7 +78,7 @@ class SearchIndex:
         from src.web.job_filter_fields import sql_predicates
         extra,extra_values=sql_predicates(salary_band,experience_band,education)
         clauses.extend(extra);tail.extend(extra_values)
-        sql=f'SELECT j.job_id FROM {source} WHERE '+ ' AND '.join(clauses)+' ORDER BY j.job_id'
+        sql=f'SELECT j.job_id FROM {source} WHERE '+ ' AND '.join(clauses)+' ORDER BY '+order_by
         values.extend(tail)
         if limit is not None:sql+=' LIMIT ?';values.append(int(limit))
         return sql,values
@@ -84,12 +103,22 @@ class SearchIndex:
         from src.web.province_labels import province_options
         conn,_=self.connect()
         try:
-            rows=conn.execute("SELECT value,count FROM facets WHERE field='location' AND length(value) BETWEEN 2 AND 60").fetchall()
+            rows=conn.execute("SELECT value,count FROM facets WHERE field='location' AND length(value) BETWEEN 2 AND 60")
+            return province_options(rows, limit=limit)
         finally:conn.close()
-        return province_options(rows, limit=limit)
 
     def industry_aliases(self, value):
-        return aliases_for(value, self.industry_counts())
+        meta = self.manifest()
+        if not meta:
+            raise FileNotFoundError('Historical search index is unavailable')
+        with self._industry_lock:
+            if self._industry_run != meta['run_id']:
+                aliases = {}
+                for label in self.industry_counts():
+                    aliases.setdefault(industry_key(label), []).append(label)
+                self._aliases = aliases
+                self._industry_run = meta['run_id']
+            return sorted(self._aliases.get(industry_key(value), [clean_label(value)]))
 
     def ranked(self, q, **kwargs):
         from src.web.bm25 import ranked_search

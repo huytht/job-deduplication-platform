@@ -1,0 +1,15 @@
+# Serving only. Layer after docker-compose.yml and docker-compose.redis.yml.
+services:
+  mongo:
+    command: ["mongod", "--auth", "--wiredTigerCacheSizeGB", "0.45"]
+    mem_limit: 768m
+    cpus: "0.9"
+  web:
+    environment:
+      TINIX_WEB_THREADS: "4"
+    mem_limit: 640m
+    cpus: "1.0"
+  redis-cache:
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "32mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 96m
+    cpus: "0.1"

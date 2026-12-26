@@ -18,11 +18,14 @@ make_demo_before_after <- function(input_path, output_path,
 
   published <- "exact_count" %in% names(data)
   count_columns <- c("before_count", if (published) "exact_count", "after_count")
+  counts <- as.matrix(data[count_columns])
   collapse <- function(column, dimension) {
     value <- as.character(data[[column]])
     value[is.na(value) | !nzchar(value)] <- "(không rõ)"
-    grouped <- aggregate(data[count_columns],
-                         by = list(group_value = value), FUN = sum)
+    # Sum all count columns in one pass, without splitting each into a
+    # separate R vector for every company or address.
+    totals <- rowsum(counts, value, reorder = dimension == "Năm")
+    grouped <- data.frame(group_value = rownames(totals), totals, row.names = NULL)
     grouped$dimension <- dimension
     if (published && dimension != "Năm") {
       grouped <- grouped[order(grouped$after_count == grouped$exact_count,

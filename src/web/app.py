@@ -3,6 +3,7 @@ import csv
 import os
 import re
 import subprocess
+from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,6 +11,7 @@ from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -53,7 +55,27 @@ db = MongoClient(
     os.getenv("MONGO_URI", "mongodb://127.0.0.1:27018"),
     serverSelectionTimeoutMS=5000,
 ).tinix
-app = FastAPI(title="Phát hiện và hợp nhất tin tuyển dụng trùng lặp trên dữ liệu Tinix bằng PySpark")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # On small servers cap concurrent synchronous handlers, including SQLite
+    # reads, so requests queue before their database time budgets begin.
+    limit = os.getenv("TINIX_WEB_THREADS")
+    if limit is None:
+        yield
+        return
+    limiter = current_default_thread_limiter()
+    previous = limiter.total_tokens
+    limiter.total_tokens = int(limit)
+    try:
+        yield
+    finally:
+        limiter.total_tokens = previous
+
+
+app = FastAPI(title="Phát hiện và hợp nhất tin tuyển dụng trùng lặp trên dữ liệu Tinix bằng PySpark",
+              lifespan=lifespan)
 app.add_middleware(ResponseCache)
 app.mount("/static", StaticFiles(directory=WEB / "static", check_dir=False), name="static")
 auth_service = AuthService(db)
