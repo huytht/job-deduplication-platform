@@ -55,3 +55,5 @@ Thumbs.db
 *.lot
 *.out
 *.synctex.gz
+
+/deploy/state/

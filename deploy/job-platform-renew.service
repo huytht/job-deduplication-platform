@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew HTTPS certificates for Job Platform
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/job-platform-renew

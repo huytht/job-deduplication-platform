@@ -105,3 +105,11 @@ Báo cáo thực nghiệm dùng 606.878 bản ghi, giữ 478.693 đại diện t
 Dữ liệu nghiên cứu: [tinixai/vietnamese-job-descriptions trên Hugging Face](https://huggingface.co/datasets/tinixai/vietnamese-job-descriptions), revision `679c3a17347ff6ce769d9bf510c122a087493cf6`.
 
 Đây là dự án học thuật độc lập. Tên nhà cung cấp dữ liệu được ghi để dẫn nguồn, không thể hiện quan hệ trực thuộc hoặc đại diện cho tổ chức đó. Việc sử dụng dữ liệu cần tuân theo điều kiện của nguồn cung cấp.
+
+## Nginx và HTTPS trên VPS
+
+Xem [hướng dẫn triển khai](deploy/README.md). Sau khi chuyển gói dữ liệu và trỏ DNS, chạy:
+
+    sudo bash deploy/run-all.sh jobs.huytht.cloud EMAIL_CUA_BAN /root/job-platform-serving
+
+Bộ cài thiết lập Nginx, Certbot, tự gia hạn, MongoDB, Redis và Web cho máy ít RAM.
