@@ -1668,6 +1668,10 @@
   async function render(ctx) {
     context = ctx;
     const { root, route } = ctx;
+    if (route === "publishedFeed") {
+      S().openDiscoverWithFilters({ source: "published", ...(publishedFilters.q ? { q: publishedFilters.q } : {}), ...(publishedFilters.location ? { location: publishedFilters.location } : {}) });
+      return;
+    }
     root.replaceChildren();
 
     if (route === "mine") {

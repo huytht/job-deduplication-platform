@@ -125,11 +125,16 @@
     title_terms: "Đủ từ trong tiêu đề",
     contains: "Tìm trong toàn bộ nội dung"
   };
+  const sourceLabels = {
+    all: "Tất cả nguồn",
+    published: "Tin đã công bố",
+    historical: "Tin tham khảo"
+  };
   const dialogFocusReturn = new Map();
   const savingIds = new Set();
 
   const emptyJobFilters = () => ({
-    q: "", location: "", company: "", industry: "", year: "",
+    source: "all", q: "", location: "", company: "", industry: "", year: "",
     salary_band: "", experience_band: "", education: "", representative_only: ""
   });
   const advancedFilterDefs = [
@@ -167,6 +172,8 @@
     jobs: [],
     jobsLoading: false,
     jobsRequestId: 0,
+    filterRequestId: 0,
+    openJobRequestId: 0,
     runs: [],
     pairs: [],
     pairsLoading: false,
@@ -174,7 +181,8 @@
     selectedPairId: null,
     selectedPair: null,
     stats: null,
-    openJobId: null
+    openJobId: null,
+    openJobKey: null
   };
 
   function isAdminPath() {
@@ -207,6 +215,45 @@
       return Object.entries(value).map(([key, part]) => `${key}: ${String(part ?? "")}`).join(" · ") || fallback;
     }
     return String(value);
+  }
+
+  function normalizeSource(value) {
+    return ["all", "published", "historical"].includes(value) ? value : "all";
+  }
+
+  function jobIdentity(item, sourceHint = null) {
+    if (item && typeof item === "object") {
+      const rawJobId = item.job_id !== undefined && item.job_id !== null && item.job_id !== "" ? String(item.job_id) : "";
+      const rawId = item.id !== undefined && item.id !== null && item.id !== "" ? String(item.id) : "";
+      const isPub = item.source === "published" || sourceHint === "published" || rawJobId.startsWith("published:") || rawId.startsWith("published:");
+      const source = isPub ? "published" : "historical";
+      const bareId = rawId.startsWith("published:") ? rawId.slice(10) : rawId;
+      const bareKeyId = rawJobId.startsWith("published:") ? rawJobId.slice(10) : rawJobId;
+      const id = bareId || bareKeyId;
+      const saveKey = rawJobId || (source === "published" ? (id ? `published:${id}` : "") : id);
+      const available = item.available !== false;
+      return { source, id, saveKey, available };
+    }
+    const raw = item === undefined || item === null ? "" : String(item);
+    const isPub = sourceHint === "published" || raw.startsWith("published:");
+    const source = isPub ? "published" : "historical";
+    const id = raw.startsWith("published:") ? raw.slice(10) : raw;
+    const saveKey = source === "published" ? (id ? `published:${id}` : "") : id;
+    return { source, id, saveKey, available: true };
+  }
+
+  function effectiveSearchMode(source = state.filters.source) {
+    const src = normalizeSource(source);
+    if (src === "published") {
+      return state.searchMode === "contains" ? "contains" : "title_terms";
+    }
+    if (state.searchMode === "bm25" && !state.bm25Available) {
+      return state.titleIndexAvailable ? "title_terms" : "contains";
+    }
+    if (state.searchMode === "title_terms" && !state.titleIndexAvailable) {
+      return "contains";
+    }
+    return state.searchMode || "contains";
   }
 
   function readableText(value) {
@@ -750,10 +797,15 @@
 
   function applyDiscoverHashParams(params) {
     const next = emptyJobFilters();
-    ["q", "location", "company", "industry", "year", "salary_band", "experience_band", "education", "representative_only"].forEach((key) => {
+    ["source", "q", "location", "company", "industry", "year", "salary_band", "experience_band", "education", "representative_only"].forEach((key) => {
       const val = params.get(key);
       if (val) next[key] = val;
     });
+    next.source = normalizeSource(next.source);
+    if (next.source === "published") {
+      next.representative_only = "";
+      next.education = "";
+    }
     if (next.industry) next.industry = canonicalIndustry(next.industry);
     advancedFilterDefs.forEach(([key]) => {
       if (next[key] && !(state.advancedFilterOptions[key] || []).some((opt) => opt.value === next[key])) {
@@ -767,22 +819,43 @@
   function discoverHashParams() {
     const params = new URLSearchParams();
     Object.entries(state.filters).forEach(([key, value]) => {
-      if (value) params.set(key, String(value));
+      if (!value) return;
+      if (key === "source" && value === "all") return;
+      params.set(key, String(value));
     });
     return params;
   }
 
-  function openDiscoverWithFilters(patch = {}) {
+  async function openDiscoverWithFilters(patch = {}) {
+    const prevSource = normalizeSource(state.filters.source);
     const next = { ...emptyJobFilters(), ...patch };
-    if (next.industry) next.industry = canonicalIndustry(next.industry);
-    advancedFilterDefs.forEach(([key]) => {
-      if (next[key] && !(state.advancedFilterOptions[key] || []).some((opt) => opt.value === next[key])) {
-        next[key] = "";
-      }
-    });
+    next.source = normalizeSource(next.source);
+    if (next.source === "published") {
+      next.representative_only = "";
+      next.education = "";
+    }
     state.filters = next;
     resetPagination();
+    state.jobsRequestId += 1;
+    if (next.source !== prevSource) {
+      await loadJobFilters(next.source);
+    }
+    if (state.filters.industry) state.filters.industry = canonicalIndustry(state.filters.industry);
+    advancedFilterDefs.forEach(([key]) => {
+      if (state.filters[key] && !(state.advancedFilterOptions[key] || []).some((opt) => opt.value === state.filters[key])) {
+        state.filters[key] = "";
+      }
+    });
     setRoute("discover", discoverHashParams());
+  }
+
+  async function redirectLegacyPublishedFeed(params = new URLSearchParams()) {
+    const patch = { source: "published" };
+    const q = params.get("q");
+    const loc = params.get("location");
+    if (q) patch.q = q;
+    if (loc) patch.location = loc;
+    await openDiscoverWithFilters(patch);
   }
 
   function openMineWithStatus(status = "") {
@@ -809,6 +882,10 @@
   }
 
   function setRoute(route, params = null) {
+    if (route === "publishedFeed") {
+      redirectLegacyPublishedFeed(params instanceof URLSearchParams ? params : new URLSearchParams());
+      return;
+    }
     if (!routeAllowed(route)) {
       if (!state.user) {
         state.returnToRoute = route;
@@ -827,6 +904,9 @@
         hashParams = new URLSearchParams({ year: String(state.insightsYear) });
       } else if (route === "mine" && state.mineStatusFilter) {
         hashParams = new URLSearchParams({ status: String(state.mineStatusFilter) });
+      } else if (route === "discover") {
+        const dp = discoverHashParams();
+        if ([...dp.keys()].length) hashParams = dp;
       }
     }
     writeHash(route, hashParams);
@@ -836,9 +916,8 @@
   }
 
   const navItems = [
-    { route: "discover", label: "Tin tham khảo", icon: "search", group: "browse" },
+    { route: "discover", label: "Khám phá việc làm", icon: "search", group: "browse" },
     { route: "insights", label: "Thị trường việc làm", icon: "barChart", group: "browse" },
-    { route: "publishedFeed", label: "Tin mới đăng", icon: "layers", group: "browse" },
     { route: "overview", label: "Tổng quan", icon: "home", group: "personal", auth: true },
     { route: "saved", label: "Tin đã lưu", icon: "bookmark", group: "personal", auth: true },
     { route: "mine", label: "Tin của tôi", icon: "edit", group: "personal", auth: true },
@@ -874,9 +953,8 @@
       li.append(button(label, "footer-link", () => setRoute(route)));
       navList.append(li);
     };
-    addNavBtn("Tin tham khảo 2022–2026", "discover");
+    addNavBtn("Khám phá việc làm", "discover");
     addNavBtn("Thị trường việc làm", "insights");
-    addNavBtn("Tin mới đăng", "publishedFeed");
     addNavBtn("Tổng quan của tôi", "overview");
     addNavBtn("Tin đã lưu", "saved");
     addNavBtn("Tin của tôi", "mine");
@@ -969,8 +1047,8 @@
             p: "Là tập tin tuyển dụng lịch sử trích từ bộ dữ liệu Tinix dùng để tra cứu chức danh, yêu cầu, mức lương và địa điểm. Cổng Việc Làm chỉ sử dụng dữ liệu này cho mục đích tham khảo, không đại diện cho tổ chức Tinix; các tin chưa được xác nhận còn nhận hồ sơ."
           },
           {
-            h: "2. Tin mới đăng",
-            p: "Là các tin do người dùng gửi qua mục “Tin của tôi”, được nhân sự rà soát và người xuất bản cho phép hiển thị. Danh sách công khai không hiển thị bản nháp, lịch sử nội bộ hay tên chủ tin."
+            h: "2. Tin đã công bố (người dùng gửi)",
+            p: "Là các tin do người dùng gửi qua mục “Tin của tôi”, được nhân sự rà soát và người xuất bản cho phép hiển thị. Tin đã công bố được ưu tiên lên đầu danh sách khám phá chung; không hiển thị bản nháp, lịch sử nội bộ hay tên chủ tin."
           },
           {
             h: "Lưu ý phạm vi",
@@ -980,19 +1058,19 @@
       },
       search: {
         eyebrow: "HƯỚNG DẪN TÌM KIẾM",
-        title: "Cách tìm kiếm trên kho tin tham khảo",
+        title: "Cách tìm kiếm việc làm hợp nhất",
         blocks: [
           {
             h: "Phù hợp nhất trong tiêu đề",
-            p: "Tìm các tin có đủ tất cả từ khóa trong tên vị trí (giữ dấu tiếng Việt, hỗ trợ C++, C#) và sắp xếp theo độ phù hợp BM25. Điểm này là chỉ số xếp hạng từ vựng, không phải xác suất."
+            p: "Với nguồn “Tất cả nguồn”, tin đã công bố được khớp đủ từ khóa trong tiêu đề và ưu tiên trước; phần kho tin tham khảo xếp hạng theo độ phù hợp BM25. Điểm này chỉ dùng trong kho tham khảo và không phải xác suất."
           },
           {
-            h: "Đủ từ trong tiêu đề · theo ID",
-            p: "Áp dụng cùng điều kiện khớp đủ từ khóa trong tên vị trí nhưng sắp xếp theo thứ tự mã tin nguồn."
+            h: "Đủ từ trong tiêu đề",
+            p: "Khớp tất cả từ khóa trong tên vị trí (giữ dấu tiếng Việt, hỗ trợ C++, C#). Nguồn tin đã công bố luôn hỗ trợ đủ từ trong tiêu đề hoặc tìm trong nội dung."
           },
           {
-            h: "Cụm từ trong nội dung",
-            p: "Tìm chính xác cụm từ trong tên vị trí, tên công ty hoặc mô tả công việc. Kết quả có thể khác so với tìm theo tiêu đề."
+            h: "Tìm trong toàn bộ nội dung",
+            p: "Tìm cụm từ trong tên vị trí, tên công ty hoặc mô tả công việc. Kết quả có thể khác so với tìm theo tiêu đề."
           }
         ]
       },
@@ -1050,13 +1128,13 @@
     const sidebarBottom = $("#sidebarBottom");
     if (brandLink) brandLink.href = adminMode ? "/admin#submissionQueue" : "/#discover";
     if (brandSub) brandSub.textContent = adminMode ? "Cổng nhân sự" : "Tra cứu & gửi tin";
-    if (contextKicker) contextKicker.textContent = adminMode ? "CỔNG VIỆC LÀM · NHÂN SỰ" : "DỮ LIỆU THAM KHẢO";
+    if (contextKicker) contextKicker.textContent = adminMode ? "CỔNG VIỆC LÀM · NHÂN SỰ" : "CỔNG VIỆC LÀM";
 
     const consumerNav = $("#consumerNav");
     if (consumerNav) {
       consumerNav.replaceChildren();
       if (!adminMode) {
-        const discoverActive = state.route === "discover" || state.route === "publishedFeed";
+        const discoverActive = state.route === "discover";
         const navEntries = [
           ["discover", "Khám phá việc làm", discoverActive],
           ["insights", "Thị trường việc làm", state.route === "insights"]
@@ -1161,16 +1239,16 @@
         );
       } else {
         copy.append(
-          document.createTextNode("Kho tin tham khảo"),
+          document.createTextNode("Nguồn việc làm"),
           document.createElement("br"),
-          make("strong", "", "2022–2026")
+          make("strong", "", "Đã công bố & tham khảo")
         );
       }
       topLine.append(dot, copy);
       note.append(topLine);
       note.append(make("p", "sidebar-footnote", adminMode
         ? "Mọi quyết định quản trị đều yêu cầu lý do và lưu phiên bản."
-        : "Tin tham khảo 2022–2026 và tin mới do người dùng gửi được hiển thị riêng."));
+        : "Ưu tiên tin đã công bố, sau đó đến tin tham khảo 2022–2026."));
       sidebarBottom.append(note);
     }
 
@@ -1291,20 +1369,6 @@
     return grid;
   }
 
-  function renderSourceSwitcher(active) {
-    const bar = make("div", "source-switcher");
-    bar.setAttribute("role", "tablist");
-    bar.setAttribute("aria-label", "Chọn nguồn tin tuyển dụng");
-    const tabHist = button("Tin tham khảo 2022–2026", `source-tab${active === "discover" ? " is-active" : ""}`, () => setRoute("discover"));
-    tabHist.setAttribute("role", "tab");
-    tabHist.setAttribute("aria-selected", String(active === "discover"));
-    const tabPub = button("Tin mới đăng", `source-tab${active === "publishedFeed" ? " is-active" : ""}`, () => setRoute("publishedFeed"));
-    tabPub.setAttribute("role", "tab");
-    tabPub.setAttribute("aria-selected", String(active === "publishedFeed"));
-    bar.append(tabHist, tabPub);
-    return bar;
-  }
-
   function renderRoute() {
     if (state.user && state.returnToRoute) {
       const target = state.returnToRoute;
@@ -1328,16 +1392,18 @@
         heading.textContent = "Tổng quan cá nhân và các việc cần xử lý";
       } else if (state.route === "mine") {
         heading.textContent = "Quản lý tin bạn đã gửi và kết quả đối chiếu";
-      } else if (state.route === "publishedFeed") {
-        heading.textContent = "Tin tuyển dụng mới do người dùng chia sẻ";
       } else if (state.route === "saved") {
-        heading.textContent = "Danh sách tin tham khảo bạn đã lưu";
+        heading.textContent = "Danh sách việc làm bạn đã lưu";
       } else {
-        heading.textContent = "Kho tin tham khảo 2022–2026";
+        heading.textContent = "Tin đã công bố và kho tin tham khảo 2022–2026";
       }
     }
 
     if (!routeAllowed(state.route)) state.route = defaultRoute();
+    if (state.route === "publishedFeed") {
+      redirectLegacyPublishedFeed(parseHashRoute().params);
+      return;
+    }
     if (state.route === "insights") {
       return window.TinixDashboard.renderInsights({
         user: state.user,
@@ -1360,7 +1426,7 @@
         shared: window.TinixShared
       });
     }
-    if (["mine", "submissionQueue", "publishedFeed"].includes(state.route)) {
+    if (["mine", "submissionQueue"].includes(state.route)) {
       return window.TinixWorkflow.render({
         route: state.route,
         user: state.user,
@@ -1368,7 +1434,6 @@
         api,
         announce,
         shared: window.TinixShared,
-        renderSourceSwitcher,
         initialMineStatus: state.route === "mine" ? state.mineStatusFilter : "",
         onMineStatusChange: (status) => {
           state.mineStatusFilter = status || "";
@@ -1456,15 +1521,18 @@
     return state.industries.find((label) => key(label) === key(value)) || value;
   }
 
-  async function loadJobFilters() {
+  async function loadJobFilters(sourceOverride = null) {
+    const source = normalizeSource(sourceOverride || state.filters.source);
+    const reqId = (state.filterRequestId = (state.filterRequestId || 0) + 1);
     try {
-      const data = await api("/api/jobs-filters");
+      const data = await api(`/api/jobs-filters?source=${encodeURIComponent(source)}`);
+      if (reqId !== state.filterRequestId) return false;
       state.industryCounts = data.industry_counts || {};
       state.advancedFiltersAvailable = data.advanced_filters_available === true;
       const optionSources = {
         salary_band: data.salary_options,
         experience_band: data.experience_options,
-        education: data.education_options
+        education: source === "published" ? [] : data.education_options
       };
       advancedFilterDefs.forEach(([key]) => {
         const options = state.advancedFiltersAvailable && Array.isArray(optionSources[key])
@@ -1475,19 +1543,22 @@
       });
       state.titleIndexAvailable = Boolean(data.title_index_available);
       state.bm25Available = Boolean(data.bm25_available);
-      if (state.titleIndexAvailable && !state.searchModeSelected) {
+      if (source !== "published" && state.titleIndexAvailable && !state.searchModeSelected) {
         state.searchMode = state.bm25Available ? "bm25" : "title_terms";
       }
       state.industries = Array.isArray(data?.industries) ? data.industries : [];
       state.filters.industry = canonicalIndustry(state.filters.industry);
       state.years = Array.isArray(data?.years) ? data.years : [];
       state.locations = Array.isArray(data?.locations) ? data.locations : [];
+      return true;
     } catch (_error) {
+      if (reqId !== state.filterRequestId) return false;
       state.advancedFiltersAvailable = false;
       state.advancedFilterOptions = {};
       advancedFilterDefs.forEach(([key]) => { state.filters[key] = ""; });
       state.industries = [];
       state.years = [2026, 2025, 2024, 2023, 2022];
+      return false;
     }
   }
 
@@ -1874,10 +1945,16 @@
     return tokens;
   }
 
-  function clearAllDiscoverFilters() {
+  async function clearAllDiscoverFilters() {
+    const prevSource = normalizeSource(state.filters.source);
     state.filters = emptyJobFilters();
     resetPagination();
-    renderJobs(false);
+    writeHash("discover");
+    if (prevSource !== "all") {
+      state.jobsRequestId += 1;
+      await loadJobFilters("all");
+    }
+    if (state.route === "discover") renderJobs(false);
   }
 
   function advancedFilterLabel(key, value) {
@@ -1886,6 +1963,8 @@
 
   function activeFilterSummaryText() {
     const parts = [];
+    const src = normalizeSource(state.filters.source);
+    if (src !== "all") parts.push(`nguồn “${sourceLabels[src]}”`);
     if (state.filters.q) parts.push(`từ khóa “${state.filters.q}”`);
     if (state.filters.location) parts.push(`địa điểm “${state.filters.location}”`);
     if (state.filters.company) parts.push(`công ty “${state.filters.company}”`);
@@ -1901,7 +1980,9 @@
     const bar = $("#activeFiltersBar");
     if (!bar) return;
     bar.replaceChildren();
+    const src = normalizeSource(state.filters.source);
     const defs = [
+      ["source", "Nguồn tin", src !== "all" ? sourceLabels[src] : ""],
       ["q", "Từ khóa", state.filters.q],
       ["location", "Địa điểm", state.filters.location],
       ["company", "Công ty", state.filters.company],
@@ -1919,9 +2000,19 @@
     defs.forEach(([key, label, value]) => {
       const chip = make("span", "filter-chip");
       chip.append(make("span", "filter-chip-text", `${label}: ${value}`));
-      const rm = button("×", "filter-chip-remove", () => {
+      const rm = button("×", "filter-chip-remove", async () => {
+        if (key === "source") {
+          state.filters.source = "all";
+          resetPagination();
+          state.jobsRequestId += 1;
+          writeHash("discover", discoverHashParams());
+          await loadJobFilters("all");
+          if (state.route === "discover") renderJobs(false);
+          return;
+        }
         state.filters[key] = "";
         resetPagination();
+        writeHash("discover", discoverHashParams());
         renderJobs(false);
       });
       rm.setAttribute("aria-label", `Bỏ lọc ${label}: ${value}`);
@@ -1960,14 +2051,13 @@
     const wrap = make("div", "page-workspace");
 
     // 1. Compact Discovery Hero Banner with embedded search bar
+    const currentSource = normalizeSource(state.filters.source);
+    const currentMode = effectiveSearchMode(currentSource);
     const hero = make("section", "hero-banner");
     const heroCopy = make("div", "hero-copy");
-    const topRow = make("div", "hero-top-row");
-    topRow.append(renderSourceSwitcher("discover"));
     heroCopy.append(
-      topRow,
       make("h1", "", "Khám phá công việc, hiểu rõ yêu cầu"),
-      make("p", "hero-subtitle", "Tìm kiếm theo vị trí, kỹ năng, địa điểm và lưu lại những công việc bạn quan tâm.")
+      make("p", "hero-subtitle", "Tìm kiếm đồng thời tin đã công bố và kho tin tham khảo theo vị trí, kỹ năng, địa điểm.")
     );
 
     const form = make("form", "consumer-search");
@@ -1976,7 +2066,7 @@
     const primary = make("div", "consumer-search-primary");
 
     const queryGroup = make("div", "search-input-group");
-    const queryLabel = make("label", "search-input-label", ["title_terms", "bm25"].includes(state.searchMode) ? "Từ khóa vị trí" : "Từ khóa tìm kiếm");
+    const queryLabel = make("label", "search-input-label", ["title_terms", "bm25"].includes(currentMode) ? "Từ khóa vị trí" : "Từ khóa tìm kiếm");
     queryLabel.htmlFor = "jobQuery";
     const queryWrap = make("div", "input-with-icon");
     queryWrap.append(svgIcon("search", 17));
@@ -2050,7 +2140,7 @@
     const sidebar = make("aside", "filter-sidebar");
     sidebar.setAttribute("aria-label", "Bộ lọc tìm kiếm");
     const advanced = make("details", "consumer-advanced");
-    const hasExtra = Object.values(state.filters).some(Boolean);
+    const hasExtra = Object.entries(state.filters).some(([k, v]) => k === "source" ? v !== "all" : Boolean(v));
     advanced.open = window.innerWidth >= 1024 || hasExtra;
 
     const summary = make("summary", "");
@@ -2061,10 +2151,34 @@
 
     const fields = make("div", "consumer-extra-fields");
 
-    const modeOptions = state.bm25Available
-      ? ["bm25", "title_terms", "contains"]
-      : (state.titleIndexAvailable ? ["title_terms", "contains"] : ["contains"]);
-    const modeWrap = selectField("Cách tìm từ khóa", "jobSearchMode", modeOptions, state.searchMode || "contains", null, searchModeLabels);
+    const sourceWrap = selectField("Nguồn tin", "jobSource", ["all", "published", "historical"], currentSource, null, sourceLabels);
+    const sourceSelect = sourceWrap.querySelector("select");
+    sourceSelect.name = "source";
+    sourceSelect.setAttribute("form", "consumerSearchForm");
+    sourceSelect.addEventListener("change", async () => {
+      const nextSource = normalizeSource(sourceSelect.value);
+      state.filters.source = nextSource;
+      if (nextSource === "published") {
+        state.filters.representative_only = "";
+        state.filters.education = "";
+      }
+      resetPagination();
+      state.jobsRequestId += 1;
+      const listEl = $("#jobList");
+      if (listEl) renderSkeletons(listEl, 4);
+      writeHash("discover", discoverHashParams());
+      const ok = await loadJobFilters(nextSource);
+      if (ok && state.route === "discover" && normalizeSource(state.filters.source) === nextSource) {
+        renderJobs(false);
+      }
+    });
+
+    const modeOptions = currentSource === "published"
+      ? ["title_terms", "contains"]
+      : (state.bm25Available
+          ? ["bm25", "title_terms", "contains"]
+          : (state.titleIndexAvailable ? ["title_terms", "contains"] : ["contains"]));
+    const modeWrap = selectField("Cách tìm từ khóa", "jobSearchMode", modeOptions, currentMode, null, searchModeLabels);
     const modeSelect = modeWrap.querySelector("select");
     modeSelect.setAttribute("form", "consumerSearchForm");
     modeSelect.addEventListener("change", () => {
@@ -2086,6 +2200,7 @@
     industrySelect.addEventListener("change", () => {
       state.filters.industry = industrySelect.value;
       resetPagination();
+      writeHash("discover", discoverHashParams());
       loadJobs();
     });
 
@@ -2095,6 +2210,7 @@
     yearSelect.addEventListener("change", () => {
       state.filters.year = yearSelect.value;
       resetPagination();
+      writeHash("discover", discoverHashParams());
       loadJobs();
     });
 
@@ -2110,25 +2226,34 @@
     companyInput.setAttribute("form", "consumerSearchForm");
     companyWrap.append(companyInput);
 
+    const canonicalWrap = make("div", "canonical-filter-wrap");
     const canonicalLabel = make("label", "filter-field canonical-filter");
     const canonicalInput = document.createElement("input");
     canonicalInput.type = "checkbox";
     canonicalInput.id = "jobRepresentativeOnly";
-    canonicalInput.checked = state.filters.representative_only === "true";
+    canonicalInput.disabled = currentSource === "published";
+    canonicalInput.checked = currentSource !== "published" && state.filters.representative_only === "true";
     canonicalInput.setAttribute("form", "consumerSearchForm");
     canonicalInput.addEventListener("change", () => {
       state.filters.representative_only = canonicalInput.checked ? "true" : "";
-      resetPagination(); loadJobs();
+      resetPagination();
+      writeHash("discover", discoverHashParams());
+      loadJobs();
     });
     canonicalLabel.append(canonicalInput, make("span", "", "Chỉ tin đại diện (478.693)"));
-    fields.append(canonicalLabel, industryWrap);
+    const canonicalNote = make("p", "filter-field-note canonical-filter-note", "Áp dụng cho kho tin tham khảo");
+    canonicalWrap.append(canonicalLabel, canonicalNote);
+    if (currentSource === "published") canonicalWrap.hidden = true;
+
+    fields.append(sourceWrap, canonicalWrap, industryWrap);
     const otherFilters = make("details", "filter-search-options filter-other-options");
-    otherFilters.open = Boolean(state.filters.company || state.filters.year || state.filters.education);
+    otherFilters.open = Boolean(state.filters.company || state.filters.year || (currentSource !== "published" && state.filters.education));
     const otherSummary = make("summary", "");
     otherSummary.append(make("span", "", "Bộ lọc khác"), make("span", "filter-summary-chevron", "▾"));
     const otherFields = make("div", "filter-search-options-body");
     if (state.advancedFiltersAvailable) {
       advancedFilterDefs.forEach(([key, label, id, allLabel]) => {
+        if (key === "education" && currentSource === "published") return;
         const options = state.advancedFilterOptions[key] || [];
         if (!options.length) return;
         const field = selectField(label, id, options.map((option) => option.value), state.filters[key], allLabel,
@@ -2138,6 +2263,9 @@
           note.id = "jobSalaryNote";
           field.append(note);
           field.querySelector("select").setAttribute("aria-describedby", note.id);
+        } else if (key === "education" && currentSource === "all") {
+          const note = make("p", "filter-field-note", "Tin đã công bố chưa có mục học vấn nên sẽ không khớp khi chọn lọc này.");
+          field.append(note);
         }
         const select = field.querySelector("select");
         select.name = key;
@@ -2145,6 +2273,7 @@
         select.addEventListener("change", () => {
           state.filters[key] = select.value;
           resetPagination();
+          writeHash("discover", discoverHashParams());
           loadJobs();
         });
         (key === "education" ? otherFields : fields).append(field);
@@ -2166,7 +2295,7 @@
     const optSummary = make("summary", "");
     optSummary.append(make("span", "", "Tùy chọn tìm kiếm"), make("span", "filter-summary-chevron", "▾"));
     const optBody = make("div", "filter-search-options-body");
-    optBody.append(modeWrap, make("p", "filter-sidebar-note", "Số lượng theo ngành và thống kê xếp hạng tính trên toàn bộ kho lịch sử. Lọc tin đại diện được áp dụng trước phân trang."));
+    optBody.append(modeWrap, make("p", "filter-sidebar-note", "Số lượng ngành tính trên toàn nguồn đang chọn. Xếp hạng độ phù hợp và lọc tin đại diện áp dụng cho kho tin tham khảo trước phân trang."));
     searchOptions.append(optSummary, optBody);
     advanced.append(searchOptions);
 
@@ -2202,21 +2331,26 @@
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      const submittedSource = normalizeSource($("#jobSource")?.value || state.filters.source || "all");
       state.filters = {
-        representative_only: $("#jobRepresentativeOnly")?.checked ? "true" : "",
+        source: submittedSource,
+        representative_only: submittedSource !== "published" && $("#jobRepresentativeOnly")?.checked ? "true" : "",
         q: query.value.trim(),
         location: locInput.value.trim(),
         company: ($("#jobCompany")?.value || "").trim(),
         industry: $("#jobIndustry")?.value || "",
         year: $("#jobYear")?.value || "",
         ...Object.fromEntries(advancedFilterDefs.map(([key, , id]) => [key,
-          state.advancedFiltersAvailable ? ($(`#${id}`)?.value || "") : ""
+          submittedSource === "published" && key === "education"
+            ? ""
+            : (state.advancedFiltersAvailable ? ($(`#${id}`)?.value || "") : "")
         ]))
       };
       const selectedMode = $("#jobSearchMode")?.value || state.searchMode;
       state.searchMode = selectedMode;
       state.searchModeSelected = true;
       resetPagination();
+      writeHash("discover", discoverHashParams());
       loadJobs();
     });
 
@@ -2224,7 +2358,7 @@
     loadJobs();
   }
 
-  async function loadJobs() {
+  async function loadJobs(retriedCursor = false) {
     const list = $("#jobList");
     const pager = $("#jobPager");
     if (!list) return;
@@ -2237,16 +2371,21 @@
     const metaNote = $("#resultsMetaNote");
     if (metaNote) metaNote.textContent = "Đang tìm kiếm…";
 
+    const source = normalizeSource(state.filters.source);
+    const mode = effectiveSearchMode(source);
     const peekPages = state.pageSize <= 20 ? 4 : 3;
     const params = new URLSearchParams({
+      source,
       limit: String(state.pageSize),
       peek_pages: String(peekPages)
     });
     Object.entries(state.filters).forEach(([key, value]) => {
-      if (value) params.set(key, value);
+      if (!value || key === "source") return;
+      if (source === "published" && (key === "representative_only" || key === "education")) return;
+      params.set(key, value);
     });
-    if (["title_terms", "bm25"].includes(state.searchMode)) {
-      params.set("search_mode", state.searchMode);
+    if (["title_terms", "bm25"].includes(mode)) {
+      params.set("search_mode", mode);
     }
     const after = state.pageCursors[state.page];
     if (after) params.set("after", after);
@@ -2282,26 +2421,34 @@
       }
 
       if (metaNote) {
-        const bm25Note = state.searchMode === "bm25" && state.filters.q
-          ? " · Sắp theo độ phù hợp"
-          : "";
+        const orderNote = source === "all"
+          ? (mode === "bm25" && state.filters.q
+              ? " · Ưu tiên tin đã công bố, sau đó tin tham khảo theo độ phù hợp"
+              : " · Ưu tiên tin đã công bố, sau đó đến tin tham khảo")
+          : source === "published"
+            ? " · Tin đã công bố"
+            : (mode === "bm25" && state.filters.q ? " · Tin tham khảo theo độ phù hợp" : " · Tin tham khảo");
         if (!state.jobs.length) {
           metaNote.textContent = "0 việc làm phù hợp";
         } else {
           const startIdx = (state.page - 1) * state.pageSize + 1;
           const endIdx = startIdx + state.jobs.length - 1;
           if (state.exactTotal !== null && state.knownMaxPage === 1) {
-            metaNote.textContent = `Hiển thị ${formatCount(state.jobs.length)} việc làm${bm25Note}`;
+            metaNote.textContent = `Hiển thị ${formatCount(state.jobs.length)} việc làm${orderNote}`;
           } else if (state.exactTotal !== null) {
-            metaNote.textContent = `Hiển thị ${formatCount(startIdx)}–${formatCount(endIdx)} / ${formatCount(state.exactTotal)} việc làm · Trang ${state.page}/${state.knownMaxPage}${bm25Note}`;
+            metaNote.textContent = `Hiển thị ${formatCount(startIdx)}–${formatCount(endIdx)} / ${formatCount(state.exactTotal)} việc làm · Trang ${state.page}/${state.knownMaxPage}${orderNote}`;
           } else {
-            metaNote.textContent = `Hiển thị ${formatCount(startIdx)}–${formatCount(endIdx)} việc làm · Trang ${state.page}${bm25Note}`;
+            metaNote.textContent = `Hiển thị ${formatCount(startIdx)}–${formatCount(endIdx)} việc làm · Trang ${state.page}${orderNote}`;
           }
         }
       }
       renderJobList(list, state.jobs);
       renderJobPager(pager);
     } catch (error) {
+      if (requestId === state.jobsRequestId && error.status === 400 && after && !retriedCursor && list.isConnected) {
+        resetPagination();
+        return loadJobs(true);
+      }
       if (requestId === state.jobsRequestId && list.isConnected) {
         if (metaNote) metaNote.textContent = "";
         showNotice(list, "error", "Chưa tải được kết quả", error.message, loadJobs);
@@ -2321,7 +2468,7 @@
     try {
       const result = await api("/api/saved-jobs");
       const items = Array.isArray(result?.items) ? result.items : [];
-      state.savedIds = new Set(items.map((job) => String(job.id)));
+      state.savedIds = new Set(items.map((item) => jobIdentity(item).saveKey).filter(Boolean));
       const total = Number(result?.total ?? items.length);
       if (metaNote) metaNote.textContent = `${formatCount(total)} tin đã lưu`;
       if (!items.length) {
@@ -2355,21 +2502,47 @@
   }
 
   function jobCard(job) {
-    const idKey = String(job.id ?? "");
-    const saved = state.savedIds.has(idKey);
-    const card = make("article", "job-card");
-    card.dataset.jobId = idKey;
+    const ident = jobIdentity(job);
+    const saveKey = ident.saveKey;
+    const card = make("article", `job-card${ident.available ? "" : " is-unavailable"}`);
+    card.dataset.jobId = ident.id;
+    card.dataset.jobSource = ident.source;
+    card.dataset.saveKey = saveKey;
 
+    if (!ident.available) {
+      const top = make("div", "job-card-main");
+      const avatar = make("span", "company-avatar is-muted", "—");
+      avatar.setAttribute("aria-hidden", "true");
+      const info = make("div", "job-card-info");
+      info.append(
+        make("h3", "job-title-muted", "Tin không còn hiển thị"),
+        make("p", "job-company", "Tin này đã ngừng hiển thị hoặc không còn trong danh sách công khai.")
+      );
+      const unsaveBtn = button("Bỏ lưu", "button button-secondary save-button");
+      unsaveBtn.dataset.saveBtn = saveKey;
+      unsaveBtn.setAttribute("aria-label", "Bỏ lưu tin không còn hiển thị");
+      unsaveBtn.addEventListener("click", () => toggleSaved(job, unsaveBtn));
+      top.append(avatar, info, unsaveBtn);
+
+      const foot = make("div", "job-card-foot");
+      const tags = make("div", "job-tags");
+      tags.append(make("span", "tag tag-muted", ident.source === "published" ? "Tin đã công bố" : "Tin tham khảo"));
+      foot.append(tags);
+      card.append(top, foot);
+      return card;
+    }
+
+    const saved = state.savedIds.has(saveKey);
     const top = make("div", "job-card-main");
     const avatar = make("span", "company-avatar", companyInitials(job.company_name));
     avatar.setAttribute("aria-hidden", "true");
     const info = make("div", "job-card-info");
-    const title = button(valueText(job.job_title, "Chưa có tên vị trí"), "job-title-button", () => openJob(job.id));
+    const title = button(valueText(job.job_title, "Chưa có tên vị trí"), "job-title-button", () => openJob(job));
     const company = make("p", "job-company", valueText(job.company_name, "Chưa rõ doanh nghiệp"));
     info.append(title, company);
 
     const save = button("", `button ${saved ? "button-saved" : "button-secondary"} save-button`);
-    save.dataset.saveBtn = idKey;
+    save.dataset.saveBtn = saveKey;
     save.setAttribute("aria-pressed", String(saved));
     save.setAttribute("aria-label", `${saved ? "Bỏ lưu" : "Lưu"}: ${valueText(job.job_title, "tin tuyển dụng")}`);
     save.append(svgIcon(saved ? "bookmarkFill" : "bookmark", 14), make("span", "", saved ? "Đã lưu" : "Lưu tin"));
@@ -2388,8 +2561,17 @@
     metaRow.append(locChip, salaryChip, expChip);
 
     const tags = make("div", "job-tags");
-    if (job.job_industry) tags.append(make("span", "tag", job.job_industry));
-    if (job.year) tags.append(make("span", "tag tag-muted", `Năm ${job.year}`));
+    if (ident.source === "published") {
+      const pubTag = make("span", "tag tag-source-pub");
+      const pubDate = job.published_at ? safeDate(job.published_at) : "";
+      pubTag.append(svgIcon("check", 12), make("span", "", pubDate && pubDate !== "—" ? `Đã công bố · ${pubDate}` : "Đã công bố"));
+      tags.append(pubTag);
+      if (job.job_industry) tags.append(make("span", "tag", job.job_industry));
+    } else {
+      tags.append(make("span", "tag tag-source", "Tham khảo · Tinix"));
+      if (job.job_industry) tags.append(make("span", "tag", job.job_industry));
+      if (job.year) tags.append(make("span", "tag tag-muted", `Năm ${job.year}`));
+    }
 
     card.append(top, metaRow);
     if (tags.children.length) {
@@ -2507,23 +2689,24 @@
       openLogin();
       return;
     }
-    const idKey = String(job.id);
-    if (savingIds.has(idKey)) return;
-    savingIds.add(idKey);
+    const ident = jobIdentity(job);
+    const saveKey = ident.saveKey;
+    if (!saveKey || savingIds.has(saveKey)) return;
+    savingIds.add(saveKey);
     if (triggerBtn) triggerBtn.disabled = true;
-    const wasSaved = state.savedIds.has(idKey);
+    const wasSaved = state.savedIds.has(saveKey);
     try {
-      await api(`/api/saved-jobs/${encodeURIComponent(idKey)}`, {
+      await api(`/api/saved-jobs/${encodeURIComponent(saveKey)}`, {
         method: wasSaved ? "DELETE" : "PUT",
         write: true
       });
       const nowSaved = !wasSaved;
-      if (nowSaved) state.savedIds.add(idKey);
-      else state.savedIds.delete(idKey);
-      syncSaveButtons(idKey, nowSaved, job.job_title);
+      if (nowSaved) state.savedIds.add(saveKey);
+      else state.savedIds.delete(saveKey);
+      syncSaveButtons(saveKey, nowSaved, job?.job_title);
 
       if (state.route === "saved" && !nowSaved) {
-        const card = document.querySelector(`.job-card[data-job-id="${CSS.escape(idKey)}"]`);
+        const card = document.querySelector(`.job-card[data-save-key="${CSS.escape(saveKey)}"]`);
         if (card) card.remove();
         const remaining = document.querySelectorAll("#jobList .job-card").length;
         const metaNote = $("#resultsMetaNote");
@@ -2544,34 +2727,168 @@
       }
       announce(nowSaved ? "Đã lưu tin vào danh sách cá nhân." : "Đã bỏ lưu tin.", "success");
     } catch (error) {
-      announce(error.message, "error");
+      if (error.status === 404 && !wasSaved) {
+        announce("Tin không còn hiển thị.", "info");
+        if (state.route === "discover") loadJobs();
+      } else {
+        announce(error.message, "error");
+      }
     } finally {
-      savingIds.delete(idKey);
+      savingIds.delete(saveKey);
       if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
     }
   }
 
-  async function openJob(id) {
-    if (id === undefined || id === null || id === "") return;
-    state.openJobId = String(id);
+  async function unsaveSavedItem(item, onRemoved = null) {
+    if (!state.user) {
+      openLogin();
+      return;
+    }
+    const ident = jobIdentity(item);
+    const saveKey = ident.saveKey;
+    if (!saveKey || savingIds.has(saveKey)) return;
+    savingIds.add(saveKey);
+    try {
+      await api(`/api/saved-jobs/${encodeURIComponent(saveKey)}`, {
+        method: "DELETE",
+        write: true
+      });
+      state.savedIds.delete(saveKey);
+      syncSaveButtons(saveKey, false, item?.job_title);
+      announce("Đã bỏ lưu tin.", "success");
+      if (typeof onRemoved === "function") onRemoved();
+    } catch (error) {
+      announce(error.message, "error");
+    } finally {
+      savingIds.delete(saveKey);
+    }
+  }
+
+  async function openJob(jobOrId, sourceHint = null) {
+    const ident = jobIdentity(jobOrId, sourceHint);
+    if (!ident.id) return;
+    if (!ident.available) {
+      announce("Tin không còn hiển thị.", "info");
+      return;
+    }
+    const reqId = (state.openJobRequestId = (state.openJobRequestId || 0) + 1);
+    state.openJobId = ident.id;
+    state.openJobKey = ident.saveKey;
     const body = $("#jobDialogBody");
     body.replaceChildren();
     const loading = make("div", "dialog-form");
     const heading = make("h2", "", "Đang tải chi tiết tin…");
     heading.id = "jobDialogTitle";
-    loading.append(make("p", "eyebrow", "TIN THAM KHẢO · 2022–2026"), heading);
+    loading.append(make("p", "eyebrow", ident.source === "published" ? "TIN ĐÃ CÔNG BỐ" : "TIN THAM KHẢO · 2022–2026"), heading);
     body.append(loading);
     openDialog("jobDialog");
     try {
-      const result = await api(`/api/jobs/${encodeURIComponent(String(id))}`);
-      renderJobDetail(body, result?.job || {}, result || {});
+      if (ident.source === "published") {
+        const row = await api(`/api/published-jobs/${encodeURIComponent(ident.id)}`);
+        if (reqId !== state.openJobRequestId) return;
+        renderPublishedJobDetail(body, row || {}, ident);
+      } else {
+        const result = await api(`/api/jobs/${encodeURIComponent(ident.id)}`);
+        if (reqId !== state.openJobRequestId) return;
+        renderJobDetail(body, result?.job || {}, result || {}, ident);
+      }
     } catch (error) {
-      showNotice(body, "error", "Chưa mở được tin", error.message, () => openJob(id));
+      if (reqId !== state.openJobRequestId) return;
+      if (error.status === 404) {
+        const dlg = $("#jobDialog");
+        if (dlg?.open) dlg.close();
+        body.replaceChildren();
+        announce("Tin không còn hiển thị.", "info");
+        if (state.route === "discover") loadJobs();
+        else if (state.route === "saved") loadSavedJobs();
+        else if (state.route === "overview") renderRoute();
+        return;
+      }
+      showNotice(body, "error", "Chưa mở được tin", error.message, () => openJob(ident));
     }
   }
 
-  function renderJobDetail(body, job, result) {
-    const idKey = String(job.id ?? "");
+  function renderPublishedJobDetail(body, row, ident) {
+    const content = row.content || {};
+    const saveKey = ident.saveKey;
+    const saved = state.savedIds.has(saveKey);
+    const jobObj = { ...content, id: ident.id, job_id: saveKey, source: "published", published_at: row.published_at };
+    body.replaceChildren();
+
+    const head = make("div", "detail-header");
+    const titleWrap = make("div", "");
+    const title = make("h2", "", valueText(content.job_title, "Chi tiết tin tuyển dụng"));
+    title.id = "jobDialogTitle";
+    titleWrap.append(
+      make("p", "eyebrow", "TIN ĐÃ CÔNG BỐ"),
+      title,
+      make("p", "detail-company", valueText(content.company_name, "Chưa rõ doanh nghiệp"))
+    );
+    const close = button("", "icon-button dialog-close", () => $("#jobDialog").close());
+    close.setAttribute("aria-label", "Đóng chi tiết tin");
+    close.append(svgIcon("x", 20));
+    head.append(titleWrap, close);
+
+    const actions = make("div", "detail-actions");
+    const saveBtn = button("", `button ${saved ? "button-saved" : "button-secondary"}`);
+    saveBtn.dataset.saveBtn = saveKey;
+    saveBtn.setAttribute("aria-pressed", String(saved));
+    saveBtn.append(svgIcon(saved ? "bookmarkFill" : "bookmark", 15), make("span", "", saved ? "Đã lưu tin" : "Lưu tin"));
+    saveBtn.addEventListener("click", () => toggleSaved(jobObj, saveBtn));
+    actions.append(saveBtn);
+
+    const pubDate = row.published_at ? safeDate(row.published_at) : "—";
+    const scopeNote = make(
+      "p",
+      "detail-scope-note",
+      `Tin do người dùng gửi và đã được duyệt hiển thị. Công bố: ${pubDate}. Hệ thống chưa xác minh doanh nghiệp hoặc tình trạng còn tuyển.`
+    );
+
+    const highlights = renderHighlights([
+      ["mapPin", "Địa điểm", content.location],
+      ["wallet", "Mức lương", formatSalaryDisplay(content.salary)],
+      ["briefcase", "Kinh nghiệm", content.experience_level],
+      ["building", "Ngành nghề", content.job_industry],
+      ["calendar", "Năm đăng", content.year],
+      ["check", "Ngày công bố", pubDate]
+    ]);
+
+    const proseGroup = make("div", "detail-prose-group");
+    const sections = [
+      ["job_description", "Mô tả công việc"],
+      ["requirements", "Yêu cầu ứng viên"]
+    ];
+    if (content.benefits) sections.push(["benefits", "Quyền lợi"]);
+    sections.forEach(([key, label]) => {
+      const sec = make("section", "detail-prose-section");
+      sec.append(
+        make("h3", "", label),
+        make("p", "detail-prose-text", readableText(content[key]) || "Chưa có thông tin")
+      );
+      proseGroup.append(sec);
+    });
+
+    body.append(head, actions, scopeNote, highlights, proseGroup);
+
+    if (content.job_industry) {
+      const relatedSection = make("section", "detail-prose-section detail-related-section");
+      relatedSection.append(make("h3", "", "Khám phá thêm"));
+      const shortcuts = make("div", "related-shortcuts");
+      const industryBtn = button("", "button button-secondary button-sm", () => {
+        $("#jobDialog")?.close();
+        openDiscoverWithFilters({ source: "all", industry: content.job_industry });
+      });
+      industryBtn.append(svgIcon("search", 14), make("span", "", `Xem thêm ngành ${content.job_industry}`));
+      shortcuts.append(industryBtn);
+      relatedSection.append(shortcuts);
+      body.append(relatedSection);
+    }
+  }
+
+  function renderJobDetail(body, job, result, ident = null) {
+    const resolved = ident || jobIdentity({ ...job, source: "historical" });
+    const idKey = resolved.saveKey;
+    const jobObj = { ...job, id: resolved.id, job_id: idKey, source: "historical" };
     const saved = state.savedIds.has(idKey);
     body.replaceChildren();
 
@@ -2594,7 +2911,7 @@
     saveBtn.dataset.saveBtn = idKey;
     saveBtn.setAttribute("aria-pressed", String(saved));
     saveBtn.append(svgIcon(saved ? "bookmarkFill" : "bookmark", 15), make("span", "", saved ? "Đã lưu tin" : "Lưu tin"));
-    saveBtn.addEventListener("click", () => toggleSaved(job, saveBtn));
+    saveBtn.addEventListener("click", () => toggleSaved(jobObj, saveBtn));
     actions.append(saveBtn);
 
     const scopeNote = make("p", "detail-scope-note", "Tin lưu trữ để tham khảo yêu cầu và mức lương, chưa xác nhận còn nhận hồ sơ.");
@@ -2976,7 +3293,7 @@
       renderChrome();
       try {
         const saved = await api("/api/saved-jobs");
-        state.savedIds = new Set((saved.items || []).map((job) => String(job.id)));
+        state.savedIds = new Set((saved.items || []).map((item) => jobIdentity(item).saveKey).filter(Boolean));
       } catch (_error) {
         state.savedIds.clear();
       }
@@ -3701,6 +4018,8 @@
     setRoute,
     openDiscoverWithFilters,
     openMineWithStatus,
+    jobIdentity,
+    unsaveSavedItem,
     openJob,
     getAdvancedFiltersAvailable: () => state.advancedFiltersAvailable,
     enhanceSelect
@@ -3708,6 +4027,22 @@
 
   async function start() {
     bindDialogs();
+    window.addEventListener("hashchange", () => {
+      const parsed = parseHashRoute();
+      if (parsed.route === "publishedFeed") {
+        redirectLegacyPublishedFeed(parsed.params);
+      } else if (parsed.route === "discover") {
+        const prevSource = normalizeSource(state.filters.source);
+        applyDiscoverHashParams(parsed.params);
+        if (state.filters.source !== prevSource) {
+          loadJobFilters(state.filters.source).then(() => { if (state.route === "discover") renderRoute(); });
+        } else {
+          state.route = "discover";
+          renderChrome();
+          renderRoute();
+        }
+      }
+    });
     $("#mobileNavToggle").addEventListener("click", () => {
       const open = $("#sidebar").classList.toggle("sidebar-open");
       const backdrop = $("#mobileBackdrop");
@@ -3734,7 +4069,8 @@
 
     const validRoutes = ["discover", "insights", "overview", "saved", "review", "publish", "admin", "mine", "submissionQueue", "publishedFeed"];
     const parsedHash = parseHashRoute();
-    state.route = validRoutes.includes(parsedHash.route) ? parsedHash.route : "";
+    const isLegacyPublished = parsedHash.route === "publishedFeed";
+    state.route = isLegacyPublished ? "discover" : (validRoutes.includes(parsedHash.route) ? parsedHash.route : "");
     if (state.route === "insights") {
       const y = parsedHash.params.get("year") || "";
       state.insightsYear = /^\d{4}$/.test(y) ? y : "";
@@ -3764,21 +4100,32 @@
     if (state.user) {
       try {
         const saved = await api("/api/saved-jobs");
-        state.savedIds = new Set((saved.items || []).map((job) => String(job.id)));
+        state.savedIds = new Set((saved.items || []).map((item) => jobIdentity(item).saveKey).filter(Boolean));
       } catch (_error) {
         state.savedIds.clear();
       }
     }
+    if (isLegacyPublished) {
+      state.filters = emptyJobFilters();
+      state.filters.source = "published";
+      const lq = parsedHash.params.get("q");
+      const ll = parsedHash.params.get("location");
+      if (lq) state.filters.q = lq;
+      if (ll) state.filters.location = ll;
+      writeHash("discover", discoverHashParams());
+    } else if (state.route === "discover" && parsedHash.params.get("source")) {
+      state.filters.source = normalizeSource(parsedHash.params.get("source"));
+    }
     renderChrome();
-    await loadJobFilters();
-    if (state.route === "discover" && [...parsedHash.params.keys()].length) {
+    await loadJobFilters(state.filters.source);
+    if (!isLegacyPublished && state.route === "discover" && [...parsedHash.params.keys()].length) {
       applyDiscoverHashParams(parsedHash.params);
     }
     renderRoute();
 
     if (new URLSearchParams(location.search).get("login") === "1" && !state.user) openLogin();
     const sharedJob = new URLSearchParams(location.search).get("job");
-    if (sharedJob && /^\d+$/.test(sharedJob)) openJob(sharedJob);
+    if (sharedJob && /^\d+$/.test(sharedJob)) openJob(sharedJob, "historical");
   }
 
   start();

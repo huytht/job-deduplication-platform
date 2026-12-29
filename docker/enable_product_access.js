@@ -17,5 +17,6 @@ t.app_saved_jobs.createIndex({user_id: 1, job_id: 1}, {unique: true});
 t.app_saved_jobs.createIndex({user_id: 1, saved_at: -1});
 t.job_submissions.createIndex({owner_id: 1, _id: 1});
 t.job_submissions.createIndex({status: 1, _id: 1});
+t.job_submissions.createIndex({status: 1, published_at: -1, _id: 1});
 t.job_submissions.createIndex({company_key: 1, 'content.year': 1, status: 1});
 print('Product collection indexes and Web role are ready.');

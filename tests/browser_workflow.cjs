@@ -24,9 +24,12 @@ async function screenshot(name){const r=await send('Page.captureScreenshot',{for
     checks.push('Spark title index used by consumer search');
     if(await evaluate("document.querySelector('#jobSearchMode').value==='bm25'")){
       await wait("document.querySelector('#resultsMetaNote').textContent.includes('độ phù hợp')");
-      const ranked=await api('/api/jobs?search_mode=bm25&q=java&limit=20');
-      const shown=await evaluate("[...document.querySelectorAll('#jobList .job-card')].map(x=>Number(x.dataset.jobId))");
-      if(JSON.stringify(shown)!==JSON.stringify(ranked.data.items.map(x=>x.id)))throw Error('UI BM25 order differs');
+      const ranked=await api('/api/jobs?source=all&search_mode=bm25&q=java&limit=20');
+      const shown=await evaluate("[...document.querySelectorAll('#jobList .job-card')].map(x=>String(x.dataset.jobId))");
+      if(JSON.stringify(shown)!==JSON.stringify(ranked.data.items.map(x=>String(x.id))))throw Error('UI BM25 order differs');
+      const histRanked=await api('/api/jobs?source=historical&search_mode=bm25&q=java&limit=20');
+      const shownHist=await evaluate("[...document.querySelectorAll('#jobList .job-card[data-job-source=\"historical\"]')].map(x=>String(x.dataset.jobId))");
+      if(JSON.stringify(shownHist)!==JSON.stringify(histRanked.data.items.slice(0,shownHist.length).map(x=>String(x.id))))throw Error('UI historical BM25 order differs');
       checks.push('BM25 consumer mode, explanation and ranked order');
     }
     await screenshot('search_modes');await evaluate("document.documentElement.style.scrollBehavior='auto';window.scrollTo({top:document.querySelector('#resultsMetaNote').getBoundingClientRect().top+window.scrollY-100,behavior:'instant'})");await screenshot('bm25_results');await evaluate('window.scrollTo(0,0)');
@@ -55,10 +58,15 @@ async function screenshot(name){const r=await send('Page.captureScreenshot',{for
    }
    await evaluate("document.querySelector('#staffActionReason').value='Kiểm thử giao diện, sẽ xóa fixture sau khi hoàn tất.';document.querySelector('#staffActionReason').dispatchEvent(new Event('input'));");await screenshot(role+'_detail');await click(label,"document.querySelector('#wfWorkPane')");await wait(`(async()=>{const d=await(await fetch('/api/admin/submissions?status=${role==='reviewer'?'approved':'published'}')).json();return d.items.some(x=>x.content.job_title===${JSON.stringify(content.job_title)});})()`);checks.push('UI '+role+' '+label);
   }
-  await api('/api/auth/logout','POST',{});await go(base+'/#publishedFeed');await wait(`[...document.querySelectorAll('#workflowList button')].some(x=>x.textContent===${JSON.stringify(content.job_title)})`);checks.push('anonymous sees published job');await screenshot('consumer_published');if(errors.length)throw Error('Browser JS errors');
+  await api('/api/auth/logout','POST',{});await go(base+'/#discover');await wait(`[...document.querySelectorAll('#jobList .job-card[data-job-source="published"] button')].some(x=>x.textContent===${JSON.stringify(content.job_title)})`);checks.push('anonymous sees published job in unified discover');await screenshot('consumer_published');
+  await evaluate(`[...document.querySelectorAll('#jobList .job-card[data-job-source="published"] button.job-title-button')].find(x=>x.textContent===${JSON.stringify(content.job_title)}).click()`);
+  await wait(`document.querySelector('#jobDialog')?.open && document.querySelector('#jobDialogTitle')?.textContent===${JSON.stringify(content.job_title)}`);
+  await evaluate("document.querySelector('#jobDialog .dialog-close').click()");
+  await go(base+'/#publishedFeed');await wait(`location.hash.includes('source=published') && [...document.querySelectorAll('#jobList .job-card[data-job-source="published"] button')].some(x=>x.textContent===${JSON.stringify(content.job_title)})`);checks.push('legacy #publishedFeed redirects to discover source=published');
+  if(errors.length)throw Error('Browser JS errors');
   fs.writeFileSync(path.join(out,'browser_checks.json'),JSON.stringify({checks,js_errors:errors,fixtures_cleaned:true},null,2));console.log(JSON.stringify({checks,js_errors:errors}));
  }finally{
   try{if(ws?.readyState===1)await api('/api/auth/logout','POST',{});}catch{}ws?.close();chrome.kill();
-  const code='const t=db.getSiblingDB("tinix");const u=t.app_users.find({username:'+JSON.stringify(prefix)+'},{_id:1}).toArray().map(x=>x._id);t.job_submissions.deleteMany({owner_id:{$in:u}});t.app_sessions.deleteMany({user_id:{$in:u}});t.app_users.deleteMany({_id:{$in:u}});';execFileSync('python3',['docker/mongo_admin.py','--eval',code],{cwd:root,stdio:'pipe'});setTimeout(()=>fs.rmSync(profile,{recursive:true,force:true}),500).unref();
+  const code='const t=db.getSiblingDB("tinix");const u=t.app_users.find({username:'+JSON.stringify(prefix)+'},{_id:1}).toArray().map(x=>x._id);t.job_submissions.deleteMany({owner_id:{$in:u}});t.app_saved_jobs.deleteMany({user_id:{$in:u}});t.app_sessions.deleteMany({user_id:{$in:u}});t.app_users.deleteMany({_id:{$in:u}});';execFileSync('python3',['docker/mongo_admin.py','--eval',code],{cwd:root,stdio:'pipe'});setTimeout(()=>fs.rmSync(profile,{recursive:true,force:true}),500).unref();
  }
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});

@@ -73,6 +73,7 @@ async function lastParams() { return new URL(await evaluate('window.filterReques
     await change('jobExperience', '1_3');
     await change('jobEducation', 'đại học');
     let params = await lastParams();
+    assert.equal(params.get('source'), 'all');
     assert.equal(params.get('salary_band'), '10_20');
     assert.equal(params.get('experience_band'), '1_3');
     assert.equal(params.get('education'), 'đại học');
@@ -84,6 +85,7 @@ async function lastParams() { return new URL(await evaluate('window.filterReques
     await change('jobSearchMode', 'title_terms');
     params = await lastParams();
     assert.equal(params.has('after'), false);
+    assert.equal(params.get('source'), 'all');
     assert.equal(params.get('salary_band'), '10_20');
     assert.equal(params.get('experience_band'), '1_3');
     assert.equal(params.get('education'), 'đại học');

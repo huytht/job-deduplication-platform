@@ -1,4 +1,4 @@
-"""Public historical-job search and account routes for the Tinix product UI."""
+"""Public job search and account routes for the Tinix product UI."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import Any
+from typing import Any, Literal
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from src.web.search_index import SearchIndex
+from src.web.unified_jobs import unified_jobs
 from src.web.canonical_mapping import MAPPING_RUN, REPRESENTATIVES
 from src.web.bm25 import scope_key, cursor_encode, cursor_decode
 from src.web.industry_labels import aliases_for, grouped_industries
@@ -103,6 +104,39 @@ def _require_text(data: dict[str, Any], field: str, minimum: int, maximum: int) 
     if not minimum <= len(value) <= maximum:
         raise HTTPException(422, "Dữ liệu yêu cầu không hợp lệ.")
     return value
+
+
+def _saved_job_items(db: Any, ids: list[int | str]) -> list[dict[str, Any]]:
+    """Resolve owned saved references using public fields and current publication status."""
+    historical_ids = [key for key in ids if isinstance(key, int)]
+    published_ids = [key[len("published:"):] for key in ids
+                     if isinstance(key, str) and key.startswith("published:")]
+    raw_map = {
+        row["_id"]: row
+        for row in db.jobs_raw.find({"_id": {"$in": historical_ids}}, {field: 1 for field in SUMMARY_FIELDS})
+    } if historical_ids else {}
+    published_map = {
+        row["_id"]: row
+        for row in db.job_submissions.find(
+            {"_id": {"$in": published_ids}, "status": "published"},
+            {"content": 1, "published_at": 1},
+        )
+    } if published_ids else {}
+    items = []
+    for key in ids:
+        published = isinstance(key, str) and key.startswith("published:")
+        bare_id = key[len("published:"):] if published else key
+        row = published_map.get(bare_id) if published else raw_map.get(key)
+        item = {"id": bare_id, "job_id": key,
+                "source": "published" if published else "historical", "available": row is not None}
+        if row is not None:
+            if published:
+                item.update(_job_document({**row.get("content", {}), "id": bare_id}, SUMMARY_FIELDS))
+                item["published_at"] = _safe_value(row.get("published_at"))
+            else:
+                item.update(_job_document(row, SUMMARY_FIELDS))
+        items.append(item)
+    return items
 
 
 def create_product_router(db: Any, auth: AuthService, root: Path | None = None) -> APIRouter:
@@ -224,8 +258,25 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
         education: str = Query(default="", max_length=160),
         search_mode: str = Query(default="contains", pattern="^(contains|title_terms|bm25)$"),
         representative_only: bool = Query(default=False),
+        source: str = Query(default="historical", pattern="^(all|published|historical)$"),
         mapping_run_id: str = Query(default=MAPPING_RUN, max_length=80),
     ):
+        filters = dict(q=q, company=company, location=location, industry=industry, year=year,
+                       salary_band=salary_band, experience_band=experience_band, education=education,
+                       search_mode=search_mode, representative_only=representative_only,
+                       mapping_run_id=mapping_run_id)
+        if source == "historical":
+            return historical_jobs(**filters, after=after, limit=limit, peek_pages=peek_pages)
+        if mapping_run_id != MAPPING_RUN:
+            raise HTTPException(422, "Phiên ánh xạ đã thay đổi. Tìm lại từ trang đầu.")
+        if source == "all" and representative_only and not title_index.mapping.manifest():
+            raise HTTPException(503, "Bộ lọc tin đại diện chưa sẵn sàng.")
+        return unified_jobs(db, title_index, historical_jobs, source=source, filters=filters,
+                            after=after, limit=limit, peek_pages=peek_pages)
+
+    def historical_jobs(*, q, company, location, industry, year, after, limit, peek_pages,
+                        salary_band, experience_band, education, search_mode,
+                        representative_only, mapping_run_id, _with_cursors=False):
         if mapping_run_id != MAPPING_RUN:
             raise HTTPException(422,"Phiên ánh xạ đã thay đổi. Tìm lại từ trang đầu.")
         if representative_only and not title_index.mapping.manifest():
@@ -407,6 +458,13 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             payload["page_cursors"] = page_cursors
             payload["has_more_after_peek"] = has_more_after_peek
             payload["window_count"] = window_count
+        for item in items:
+            item["source"] = "historical"
+        if _with_cursors:
+            payload["_item_cursors"] = [
+                cursor_encode(rank_scope, row["score"], row["id"])
+                for row in page_ranked
+            ] if ranked_rows is not None else [page_cursor(item["id"]) for item in items]
         return payload
 
     @router.get("/api/search-index")
@@ -473,8 +531,7 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
         except OSError:
             return None
 
-    @router.get("/api/jobs-filters")
-    def job_filters():
+    def historical_filter_options():
         nonlocal cached_version, cached_options
         version = filter_version()
         if version is None:
@@ -487,6 +544,15 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
                     and options["advanced_filters_available"] and filter_version() == version):
                 cached_version, cached_options = version, options
             return options
+
+    @router.get("/api/jobs-filters")
+    def job_filters(source: Literal["historical", "all", "published"] = "historical"):
+        if source == "historical":
+            return historical_filter_options()
+        # Never mix publication-dependent counts into the historical snapshot cache.
+        from src.web.feed_filters import feed_filter_options
+        historical = historical_filter_options() if source == "all" else None
+        return feed_filter_options(db.job_submissions, historical)
 
     @router.get("/api/jobs/{job_id}")
     def job_detail(job_id: int):
@@ -524,6 +590,16 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             "cluster_lookup_scope": "published_subset",
         }
 
+    def saved_job_key(value: str) -> int | str:
+        if value.startswith("published:"):
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value[len("published:"):]):
+                return value
+        elif re.fullmatch(r"[+-]?[0-9]+", value) and len(value) <= 20:
+            numeric = int(value)
+            if -(2**63) <= numeric < 2**63:
+                return numeric
+        raise HTTPException(422, "Mã tin tuyển dụng không hợp lệ.")
+
     @router.get("/api/saved-jobs")
     def saved_jobs(user: dict[str, Any] = Depends(auth.require_authenticated)):
         try:
@@ -534,19 +610,21 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             )
             total = db.app_saved_jobs.count_documents({"user_id": user["_id"]}, maxTimeMS=1000)
             ids = [row["job_id"] for row in saved]
-            raw_map = {
-                row["_id"]: row
-                for row in db.jobs_raw.find({"_id": {"$in": ids}}, {field: 1 for field in SUMMARY_FIELDS})
-            } if ids else {}
+            items = _saved_job_items(db, ids)
         except PyMongoError as error:
             raise HTTPException(503, "Danh sách tin đã lưu hiện chưa tải được.") from error
-        items = [_job_document(raw_map[job_id], SUMMARY_FIELDS) for job_id in ids if job_id in raw_map]
         return {"items": items, "total": total}
 
     @router.put("/api/saved-jobs/{job_id}")
-    def save_job(job_id: int, request: Request, user: dict[str, Any] = Depends(auth.require_authenticated)):
+    def save_job(job_id: str, request: Request, user: dict[str, Any] = Depends(auth.require_authenticated)):
         auth.require_write(request, user)
-        if db.jobs_raw.find_one({"_id": job_id}, {"_id": 1}) is None:
+        job_id = saved_job_key(job_id)
+        if isinstance(job_id, str):
+            exists = db.job_submissions.find_one(
+                {"_id": job_id[len("published:"):], "status": "published"}, {"_id": 1})
+        else:
+            exists = db.jobs_raw.find_one({"_id": job_id}, {"_id": 1})
+        if exists is None:
             raise HTTPException(404, "Không tìm thấy tin tuyển dụng.")
         selector = {"user_id": user["_id"], "job_id": job_id}
         with auth.saved_jobs_lock:
@@ -567,8 +645,9 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
         return {"saved": True}
 
     @router.delete("/api/saved-jobs/{job_id}")
-    def unsave_job(job_id: int, request: Request, user: dict[str, Any] = Depends(auth.require_authenticated)):
+    def unsave_job(job_id: str, request: Request, user: dict[str, Any] = Depends(auth.require_authenticated)):
         auth.require_write(request, user)
+        job_id = saved_job_key(job_id)
         db.app_saved_jobs.delete_one({"user_id": user["_id"], "job_id": job_id})
         return {"saved": False}
 

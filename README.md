@@ -6,8 +6,8 @@ Dự án được thực hiện cho học phần **Xử lý dữ liệu lớn, C
 
 ## Chức năng
 
-- Tra cứu tin theo từ khóa, địa điểm, ngành nghề, lương, kinh nghiệm và học vấn; xếp hạng chức danh bằng BM25.
-- Lọc chỉ tin đại diện trước phân trang, gắn phiên ánh xạ vào cursor và khóa cache.
+- Tìm việc trong một danh sách chung hoặc lọc theo nguồn. Tin đã công bố được xếp từ mới đến cũ, tiếp theo là tin tham khảo. BM25 xếp hạng chức danh trong kho tham khảo.
+- Lọc tin đại diện trong kho tham khảo trước khi phân trang, gắn phiên ánh xạ vào cursor và khóa cache.
 - Đăng ký, đăng nhập, lưu tin cá nhân; phân quyền người xem, người rà soát, người xuất bản và quản trị viên.
 - Gửi tin mới, yêu cầu sửa, duyệt và công bố; xử lý ngoại lệ trùng lặp có nhật ký quyết định.
 - Khám phá cụm và thống kê doanh nghiệp; trực quan hóa bằng R và bộ nhớ đệm Redis cho GET công khai.

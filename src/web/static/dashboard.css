@@ -780,6 +780,11 @@ button.seg-legend-item:hover {
   overflow-wrap: anywhere;
 }
 
+.ov-item-title.is-muted {
+  color: var(--muted);
+  font-weight: 640;
+}
+
 button.ov-item-title-btn {
   padding: 0;
   border: 0;

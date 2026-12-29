@@ -757,7 +757,7 @@
       c1.append(
         S.make("span", "dash-kpi-icon", S.svgIcon("search", 18)),
         S.make("h2", "", "1. Tìm và lưu việc làm"),
-        S.make("p", "", "Tra cứu kho tin tham khảo theo ngành nghề, tỉnh/thành, khoảng lương hoặc kinh nghiệm; nhấn “Lưu tin” để giữ lại đối chiếu."),
+        S.make("p", "", "Tra cứu tin đã công bố và kho tin tham khảo theo ngành nghề, tỉnh/thành, khoảng lương hoặc kinh nghiệm; nhấn “Lưu tin” để giữ lại đối chiếu."),
         S.button("Khám phá việc làm", "button button-primary", () => S.setRoute("discover"))
       );
       const c2 = S.make("section", "onboarding-card");
@@ -778,7 +778,7 @@
       makeKpiCard(S, {
         label: "Tin đã lưu",
         value: S.formatCount(savedTotal),
-        sub: "Từ kho tin tham khảo 2022–2026",
+        sub: "Từ tin đã công bố và tin tham khảo",
         iconName: "bookmark",
         onClick: () => S.setRoute("saved")
       }),
@@ -959,7 +959,7 @@
     const svTitle = S.make("div", "dash-card-title-group");
     svTitle.append(
       S.make("h2", "", "Tin đã lưu gần đây"),
-      S.make("p", "dash-card-desc", "Thuộc kho tin tham khảo 2022–2026.")
+      S.make("p", "dash-card-desc", "Từ tin đã công bố và kho tin tham khảo 2022–2026.")
     );
     svHead.append(svTitle, S.button(`Xem tất cả (${S.formatCount(savedTotal)})`, "button button-quiet button-sm", () => S.setRoute("saved")));
     savedCard.append(svHead);
@@ -970,9 +970,23 @@
     } else {
       const svList = S.make("ul", "ov-saved-list");
       recentSaved.forEach((job) => {
+        const ident = S.jobIdentity(job);
         const li = S.make("li", "ov-saved-item");
+        if (!ident.available) {
+          const top = S.make("div", "ov-item-top");
+          top.append(
+            S.make("span", "ov-item-title is-muted", "Tin không còn hiển thị"),
+            S.button("Bỏ lưu", "button button-secondary button-sm", () => S.unsaveSavedItem(job, () => renderOverview(ctx)))
+          );
+          const meta = S.make("div", "ov-item-meta");
+          meta.append(S.make("span", "tag tag-muted", ident.source === "published" ? "Tin đã công bố" : "Tin tham khảo"));
+          li.append(top, meta, S.make("span", "hbar-hint", `Lưu lúc ${S.safeDate(job.saved_at)}`));
+          svList.append(li);
+          return;
+        }
         const top = S.make("div", "ov-item-top");
-        top.append(S.button(S.valueText(job.job_title, "Chưa có tên vị trí"), "ov-item-title-btn", () => S.openJob(job.id)));
+        top.append(S.button(S.valueText(job.job_title, "Chưa có tên vị trí"), "ov-item-title-btn", () => S.openJob(job)));
+        top.append(S.make("span", `tag ${ident.source === "published" ? "tag-source-pub" : "tag-source"}`, ident.source === "published" ? "Đã công bố" : "Tham khảo"));
         li.append(top);
         const meta = S.make("div", "ov-item-meta");
         meta.append(S.make("span", "", S.valueText(job.company_name, "Chưa rõ doanh nghiệp")));
@@ -983,7 +997,10 @@
           if (sf.title) sp.title = `Dữ liệu gốc: ${sf.title}`;
           meta.append(sp);
         }
-        li.append(meta, S.make("span", "hbar-hint", `Lưu lúc ${S.safeDate(job.saved_at)}`));
+        const timeText = ident.source === "published" && job.published_at
+          ? `Công bố: ${S.safeDate(job.published_at)} · Lưu lúc ${S.safeDate(job.saved_at)}`
+          : `Lưu lúc ${S.safeDate(job.saved_at)}`;
+        li.append(meta, S.make("span", "hbar-hint", timeText));
         svList.append(li);
       });
       savedCard.append(svList);

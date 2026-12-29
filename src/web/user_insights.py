@@ -16,7 +16,7 @@ from pymongo.errors import PyMongoError
 
 from src.web.auth import AuthService
 from src.web.job_filter_fields import PARSER_POLICY_VERSION
-from src.web.product_api import SUMMARY_FIELDS, _job_document
+from src.web.product_api import _saved_job_items
 
 INSIGHTS_VERSION = 1
 EXPECTED_ROWS = 606878
@@ -175,14 +175,7 @@ def create_user_insights_router(db: Any, auth: AuthService, root: Path | None = 
             saved_total = int(db.app_saved_jobs.count_documents({"user_id": user["_id"]}, maxTimeMS=1000))
             recent_saved_rows = saved_rows[:6]
             recent_ids = [r["job_id"] for r in recent_saved_rows]
-            raw_map = (
-                {
-                    row["_id"]: row
-                    for row in db.jobs_raw.find({"_id": {"$in": recent_ids}}, {f: 1 for f in SUMMARY_FIELDS})
-                }
-                if recent_ids
-                else {}
-            )
+            recent_saved = _saved_job_items(db, recent_ids)
         except PyMongoError as error:
             raise HTTPException(503, "Chưa tải được tổng quan cá nhân. Vui lòng thử lại sau.") from error
 
@@ -242,14 +235,8 @@ def create_user_insights_router(db: Any, auth: AuthService, root: Path | None = 
             for ev in activity_events[:12]
         ]
 
-        recent_saved = []
-        for srow in recent_saved_rows:
-            raw = raw_map.get(srow["job_id"])
-            if not raw:
-                continue
-            item = _job_document(raw, SUMMARY_FIELDS)
+        for item, srow in zip(recent_saved, recent_saved_rows):
             item["saved_at"] = _utc_iso(srow.get("saved_at"))
-            recent_saved.append(item)
 
         by_status = dict(by_status_counter)
         submissions_total = len(submissions)

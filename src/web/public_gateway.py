@@ -12,10 +12,11 @@ READ_PATH = re.compile(
     r"auto-clusters(?:/[^/]+)?|r-figures/[^/]+\.png|auth/me|search-index|jobs(?:/\d+)?|jobs-filters|jobs-insights|me/overview|"
     r"submission-summary|admin/submission-summary|published-jobs(?:/[^/]+)?|submissions(?:/[^/]+)?|admin/submissions|saved-jobs|admin/users|pairs(?:/[^/]+)?|exports/[a-f0-9]{32}/(?:demo_before_after\.png|before_after\.csv)))?\Z"
 )
+SAVED_JOB_KEY = r"(?:[0-9]+|published(?::|%3[Aa])[A-Za-z0-9_-]{1,80})"
 WRITE_PATHS = {
     'POST': re.compile(r'/api/(?:auth/(?:login|logout|password|register)|submissions(?:/[^/]+/actions)?|admin/users|publish)\Z'),
-    'PUT': re.compile(r'/api/(?:saved-jobs/\d+|pairs/[^/]+/decision)\Z'),
-    'DELETE': re.compile(r'/api/saved-jobs/\d+\Z'),
+    'PUT': re.compile(rf'/api/(?:saved-jobs/{SAVED_JOB_KEY}|pairs/[^/]+/decision)\Z'),
+    'DELETE': re.compile(rf'/api/saved-jobs/{SAVED_JOB_KEY}\Z'),
     'PATCH': re.compile(r'/api/(?:admin/users/[^/]+|submissions/[^/]+)\Z'),
 }
 

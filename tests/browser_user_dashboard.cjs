@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { spawn, execFileSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
-const outDir = path.join(root, "outputs/user_dashboard_review");
+const outDir = path.join(process.env.TINIX_BROWSER_OUTPUT_DIR || path.join(root, "outputs"), "user_dashboard_review");
 const shotDir = path.join(outDir, "screenshots");
 fs.mkdirSync(shotDir, { recursive: true });
 
