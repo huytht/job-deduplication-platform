@@ -2,7 +2,7 @@
 
 Hệ thống phát hiện và hợp nhất tin tuyển dụng trùng lặp, kết hợp xử lý dữ liệu theo lô với ứng dụng tra cứu và quy trình gửi, rà soát, công bố tin.
 
-Dự án được thực hiện cho học phần **Xử lý dữ liệu lớn, Cao học Công nghệ thông tin, HUFLIT**. Báo cáo phương pháp, thực nghiệm và giới hạn đánh giá: [BAO_CAO.pdf](BAO_CAO.pdf).
+Dự án được thực hiện cho học phần **Xử lý dữ liệu lớn, Cao học Công nghệ thông tin, HUFLIT**. Báo cáo phương pháp, thực nghiệm và giới hạn đánh giá: [MIT26210_TranHuynhTuongHuy.pdf](MIT26210_TranHuynhTuongHuy.pdf).
 
 ## Chức năng
 
@@ -56,7 +56,7 @@ src/
 docker/            Dockerfile, Compose và script thiết lập quyền MongoDB
 tests/             Unit, fixture, kiểm thử HTTP và trình duyệt
 renv.lock          Khóa phụ thuộc R
-BAO_CAO.pdf        Báo cáo thực nghiệm
+MIT26210_TranHuynhTuongHuy.pdf        Báo cáo thực nghiệm
 ```
 
 Số thứ tự 01–11 của script R dùng để tổ chức mã theo chức năng; không yêu cầu chạy tất cả nối tiếp. Mỗi chương trình cần đầu vào tương ứng. Một số tên collection, tệp kết quả và run ID giữ định danh lịch sử để đối chiếu thực nghiệm.
