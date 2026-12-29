@@ -266,8 +266,8 @@ class AuthService:
             return None
         return user
 
-    def create_session(self, user_id: Any) -> tuple[str, str]:
-        token = secrets.token_urlsafe(32)
+    def create_session(self, user_id: Any, workspace: bool = False) -> tuple[str, str]:
+        token = ("lab." if workspace else "") + secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(32)
         now = datetime.now(timezone.utc)
         self.db.app_sessions.insert_one(

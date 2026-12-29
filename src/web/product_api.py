@@ -20,6 +20,7 @@ from src.web.canonical_mapping import MAPPING_RUN, REPRESENTATIVES
 from src.web.bm25 import scope_key, cursor_encode, cursor_decode
 from src.web.industry_labels import aliases_for, grouped_industries
 from src.web.demo_login import DEMO_ROLES, demo_available, demo_user
+from src.web.demo_workspace import current, trusted_demo, WORKSPACE_COOKIE, LIFETIME
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from src.web.auth import (
@@ -152,6 +153,7 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             {
                 "user": auth.user_payload(user) if user else None,
                 "csrf_token": user.get("_csrf_token") if user else None,
+                "demo_workspace": current.get() is not None,
                 "demo_roles": list(DEMO_ROLES) if demo_available(request) else [],
             }
         )
@@ -171,6 +173,15 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             if retry_after:
                 raise HTTPException(429, "Thử lại sau ít phút.", headers={"Retry-After": str(retry_after)})
             try:
+                slot = None
+                if trusted_demo(request):
+                    auth.require_same_origin(request)
+                    if not isinstance(payload["demo_role"], str) or payload["demo_role"] not in DEMO_ROLES:
+                        raise HTTPException(422, "Vai trò không hợp lệ.")
+                    if await run_in_threadpool(auth.resolve_session, request):
+                        raise HTTPException(409, "Vui lòng đăng xuất trước khi đổi vai trò.")
+                    slot = await db.acquire(request.cookies.get(WORKSPACE_COOKIE), create=True)
+                    current.set(slot)
                 user = await run_in_threadpool(demo_user, db, auth, request, payload["demo_role"])
             except HTTPException:
                 auth.login_limiter.record_failure(limiter_key)
@@ -178,10 +189,13 @@ def create_product_router(db: Any, auth: AuthService, root: Path | None = None) 
             previous = request.cookies.get(COOKIE_NAME)
             if previous:
                 await run_in_threadpool(db.app_sessions.delete_one, {"_id": session_token_hash(previous)})
-            token, csrf_token = await run_in_threadpool(auth.create_session, user["_id"])
+            token, csrf_token = await run_in_threadpool(auth.create_session, user["_id"], bool(slot))
             auth.login_limiter.clear(limiter_key)
             response = JSONResponse({"user": auth.user_payload(user), "csrf_token": csrf_token})
             auth._cookie(response, request, token)
+            if slot:
+                response.set_cookie(WORKSPACE_COOKIE, slot.key, max_age=LIFETIME,
+                                    httponly=True, secure=True, samesite="lax", path="/")
             return response
         username_raw = payload.get("username")
         password = payload.get("password")

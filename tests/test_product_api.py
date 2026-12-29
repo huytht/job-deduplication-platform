@@ -216,6 +216,9 @@ class ApiClient:
             message.get("body", b"") for message in messages if message["type"] == "http.response.body"
         )
         response = ApiResponse(start["status"], response_headers, response_body)
+        for key, value in start["headers"]:
+            if key.lower() == b"set-cookie":
+                response.cookies.update({k: v.value for k, v in SimpleCookie(value.decode("latin-1")).items()})
         for name, value in response.cookies.items():
             if value:
                 self.cookies[name] = value

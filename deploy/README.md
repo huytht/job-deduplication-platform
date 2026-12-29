@@ -21,7 +21,7 @@ Thay EMAIL_CUA_BAN bằng email của bạn. Script cài Docker Compose, Nginx, 
 
 Chạy lại cùng lệnh để tiếp tục sau lỗi hoặc khởi động lại. Dữ liệu đã nhập không bị nhập lại. Thay gói dữ liệu cần quy trình sao lưu và nhập riêng. Không chạy docker compose down -v vì lệnh này xóa volume MongoDB.
 
-Mật khẩu ban đầu của các tài khoản được tạo mới nằm trong deploy/state/ui_accounts.json, chỉ root đọc được. Tài khoản cùng tên đã có trong gói xuất được giữ nguyên mật khẩu. Đổi mật khẩu demo trước khi chia sẻ link. Không bật đăng nhập nhanh vai trò nhân sự trên website công khai. Thư mục deploy/state đã bị loại khỏi Git.
+Mật khẩu ban đầu của các tài khoản được tạo mới nằm trong deploy/state/ui_accounts.json, chỉ root đọc được. Tài khoản cùng tên đã có trong gói xuất được giữ nguyên mật khẩu. Đổi mật khẩu demo trước khi chia sẻ link. Không cho đăng nhập nhanh vào tài khoản nhân sự thật. Thư mục deploy/state đã bị loại khỏi Git.
 
 ## Kiểm tra và vận hành
 
@@ -37,3 +37,14 @@ Timer kiểm tra gia hạn hai lần/ngày, với độ trễ ngẫu nhiên tố
 Nếu cấp chứng chỉ thất bại do DNS hoặc firewall, sửa rồi chạy lại lệnh cài. Chỉ chia sẻ link khi script báo Ready và HTTPS hoạt động. Sau reboot, Docker và Nginx tự khởi động, timer gia hạn vẫn hoạt động. Sao lưu volume MongoDB và deploy/state trước khi cập nhật máy chủ.
 
 Tham khảo cơ chế webroot, deploy hook và gia hạn tại https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates . Cấp chứng chỉ thật và kiểm thử Internet cần VPS cùng DNS trỏ đúng.
+
+## Phiên trải nghiệm tách biệt (tùy chọn)
+
+Chỉ bật sau khi cấu hình HTTPS, xác thực proxy và MongoDB đã hoạt động. Từ thư mục gốc của dự án trên VPS, chạy một lần với một tiến trình FastAPI.
+
+```bash
+python3 deploy/enable-demo.py &&
+docker compose -f deploy/compose.yml up -d --no-deps --no-build --force-recreate web
+```
+
+Mở đường dẫn `/?login=1` trên tên miền đã cấu hình. Dịch vụ dùng tài khoản MongoDB riêng, chỉ đọc bảy collection tham khảo và ghi vào `career_demo`. Giữ kín `deploy/state/web.env`. Tối đa 16 phiên đồng thời, mỗi phiên tối đa 60 phút. Đăng xuất giữ vùng thử để chuyển vai trò trong cùng trình duyệt. Dữ liệu thử được dọn sau khi hết hạn hoặc khi tiến trình web khởi động lại. Chế độ này không hỗ trợ nhiều worker vì danh sách phiên được quản lý trong bộ nhớ của tiến trình.

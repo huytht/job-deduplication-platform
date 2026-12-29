@@ -870,7 +870,7 @@
     if (route === "mine" || route === "saved" || route === "overview") return Boolean(state.user);
     if (route === "submissionQueue") return isStaff();
     if (route === "review") return ["reviewer", "admin"].includes(state.user?.role);
-    if (route === "publish") return ["publisher", "admin"].includes(state.user?.role);
+    if (route === "publish") return !state.demoWorkspace && ["publisher", "admin"].includes(state.user?.role);
     if (route === "admin") return state.user?.role === "admin";
     return false;
   }
@@ -1173,7 +1173,7 @@
 
     groups.forEach(([key, label]) => {
       const items = navItems.filter((item) => {
-        if (item.group !== key) return false;
+        if (item.group !== key || (state.demoWorkspace && item.route === "publish")) return false;
         if (item.auth && !state.user) return false;
         if (item.roles && !item.roles.includes(state.user?.role)) return false;
         return true;
@@ -1307,7 +1307,12 @@
     const menuLogout = button("", "account-menu-item account-menu-danger", logout);
     menuLogout.setAttribute("role", "menuitem");
     menuLogout.append(svgIcon("logout", 15), make("span", "", "Đăng xuất"));
-    menu.append(menuPassword, menuLogout);
+    if (state.demoWorkspace) {
+      menu.append(button("Đổi vai trò trải nghiệm", "account-menu-item", () => logout(true)));
+    } else {
+      menu.append(menuPassword);
+    }
+    menu.append(menuLogout);
     wrap.append(trigger, menu);
     userArea.append(wrap);
     renderFooter();
@@ -3159,7 +3164,7 @@
     window.setTimeout(() => { if (toast.parentNode) toast.remove(); }, 5000);
   }
 
-  async function logout() {
+  async function logout(switchRole = false) {
     try {
       await api("/api/auth/logout", { method: "POST", write: true });
     } catch (error) {
@@ -3174,6 +3179,10 @@
         if (body) body.replaceChildren();
       }
     });
+    if (state.demoWorkspace) {
+      location.replace(switchRole === true ? "/?login=1" : "/");
+      return;
+    }
     state.user = null;
     state.csrfToken = null;
     state.savedIds.clear();
@@ -3257,6 +3266,9 @@
       });
       b.append(svgIcon(roleIcons[role] || "user", 15), make("span", "", roleLabels[role]));
       container.append(b);
+    }
+    if (location.protocol === "https:" && container.childElementCount) {
+      panel.querySelector("p").textContent = "Dùng thử trong 60 phút. Để tiếp tục với tin vừa gửi, mở menu tài khoản và chọn “Đổi vai trò trải nghiệm”. Chỉ nhập dữ liệu mẫu.";
     }
     panel.hidden = !container.childElementCount;
   }
@@ -3810,7 +3822,7 @@
     const section = pageFrame(
       "QUẢN TRỊ HỆ THỐNG",
       "Quản trị tài khoản người dùng",
-      "Tạo tài khoản nội bộ và cập nhật vai trò hoặc trạng thái hoạt động. Mọi thay đổi đều yêu cầu xác nhận trước khi gửi."
+      state.demoWorkspace ? "Bạn chỉ xem được các vai trò đã thử trên trình duyệt này. Chức năng chỉnh sửa tài khoản đã khóa." : "Tạo tài khoản nội bộ và cập nhật vai trò hoặc trạng thái hoạt động. Mọi thay đổi đều yêu cầu xác nhận trước khi gửi."
     );
     const actions = make("div", "admin-toolbar");
     actions.append(
@@ -3824,7 +3836,8 @@
     );
     const tableWrap = make("div", "table-card");
     tableWrap.id = "userTableWrap";
-    section.append(actions, tableWrap);
+    if (!state.demoWorkspace) section.append(actions);
+    section.append(tableWrap);
     showNotice(tableWrap, "loading", "Đang tải tài khoản", "Đang lấy danh sách người dùng.");
     await loadUsers();
   }
@@ -3865,6 +3878,12 @@
 
       const roleCell = document.createElement("td");
       roleCell.dataset.label = "Vai trò";
+      if (state.demoWorkspace) {
+        roleCell.textContent = roleLabels[user.role] || user.role;
+        row.append(identity, roleCell, make("td", "", "Đang hoạt động"), make("td", "", "Dùng thử"));
+        tbody.append(row);
+        return;
+      }
       const roleSelect = document.createElement("select");
       roleSelect.setAttribute("aria-label", `Vai trò của ${valueText(user.username)}`);
       Object.entries(roleLabels).forEach(([value, label]) => {
@@ -4081,6 +4100,7 @@
 
     try {
       const me = await api("/api/auth/me");
+      state.demoWorkspace = Boolean(me?.demo_workspace);
       renderDemoLogin(me?.demo_roles);
       state.user = me?.user || null;
       state.csrfToken = me?.csrf_token || null;

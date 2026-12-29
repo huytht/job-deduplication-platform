@@ -1,4 +1,5 @@
-"""Opt-in passwordless demo accounts; direct localhost access only."""
+"""Local presentation accounts or browser-private HTTPS workspaces."""
+from src.web.demo_workspace import current, trusted_demo
 import os
 import secrets
 from datetime import datetime, timezone
@@ -10,6 +11,8 @@ DEMO_ROLES = {"viewer": "Người dùng", "reviewer": "Người rà soát", "pub
 
 
 def demo_available(request):
+    if getattr(request.app.state, "workspaces", None) is not None:
+        return trusted_demo(request)
     if os.getenv("TINIX_DEMO_LOGIN", "0") != "1":
         return False
     allowed = {"127.0.0.1", "::1"} | {v.strip() for v in os.getenv("TINIX_DEMO_ALLOWED_IPS", "").split(",") if v.strip()}
@@ -26,6 +29,8 @@ def demo_user(db, auth, request, role):
     auth.require_same_origin(request)
     if not isinstance(role, str) or role not in DEMO_ROLES:
         raise HTTPException(422, "Vai trò trình diễn không hợp lệ.")
+    if trusted_demo(request) and current.get() is None:
+        raise HTTPException(403, "Chưa có vùng thử riêng.")
     username = "demo_" + role
     user = db.app_users.find_one({"username": username})
     if user is None:

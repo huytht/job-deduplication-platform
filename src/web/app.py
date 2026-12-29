@@ -18,6 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pymongo import MongoClient
 from src.web.auth import AuthService
+from src.web.demo_workspace import WorkspaceDB, WorkspaceMiddleware
+import asyncio
+from contextlib import suppress
 from src.web.product_api import create_product_router
 from src.web.submissions import create_submission_router
 from src.web.user_insights import create_user_insights_router
@@ -59,6 +62,22 @@ db = MongoClient(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    task = None
+    if isinstance(db, WorkspaceDB):
+        await asyncio.to_thread(db.initialize)
+        task = asyncio.create_task(db.sweep())
+    try:
+        async with thread_limit():
+            yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+@asynccontextmanager
+async def thread_limit():
     # On small servers cap concurrent synchronous handlers, including SQLite
     # reads, so requests queue before their database time budgets begin.
     limit = os.getenv("TINIX_WEB_THREADS")
@@ -78,7 +97,13 @@ app = FastAPI(title="Phát hiện và hợp nhất tin tuyển dụng trùng l�
               lifespan=lifespan)
 app.add_middleware(ResponseCache)
 app.mount("/static", StaticFiles(directory=WEB / "static", check_dir=False), name="static")
+if os.getenv("CAREER_DEMO_HOST"):
+    lab = MongoClient(os.environ["CAREER_DEMO_URI"], serverSelectionTimeoutMS=5000).career_demo
+    db = WorkspaceDB(db, lab)
+    app.state.workspaces = db
+    app.add_middleware(WorkspaceMiddleware, db=db)
 auth_service = AuthService(db)
+app.state.demo_auth = auth_service
 app.include_router(create_product_router(db, auth_service, ROOT))
 app.include_router(create_submission_router(db, auth_service))
 app.include_router(create_user_insights_router(db, auth_service, ROOT))

@@ -4,6 +4,29 @@ Hệ thống phát hiện và hợp nhất tin tuyển dụng trùng lặp, kế
 
 Dự án được thực hiện cho học phần **Xử lý dữ liệu lớn, Cao học Công nghệ thông tin, HUFLIT**. Báo cáo phương pháp, thực nghiệm và giới hạn đánh giá: [MIT26210_TranHuynhTuongHuy.pdf](MIT26210_TranHuynhTuongHuy.pdf).
 
+## Truy cập ứng dụng
+
+**[Mở Cổng Việc Làm](https://career.huytht.cloud/)** · **[Đăng nhập nhanh theo vai trò](https://career.huytht.cloud/?login=1)**
+
+Có thể tìm việc ngay trên trang chủ. Thử tìm `Java`, sau đó bật **Chỉ tin đại diện** để xem kết quả sau hợp nhất trong kho tham khảo.
+
+Để thử quy trình công bố tin, chọn một trong bốn nút đăng nhập nhanh, không cần nhập tài khoản hay mật khẩu. Dùng cùng một trình duyệt và chọn **Đổi vai trò trải nghiệm** trong menu tài khoản để tiếp tục với cùng tin mẫu.
+
+| Vai trò | Thao tác gợi ý |
+|---|---|
+| Người xem | Lưu một việc làm, soạn tin tuyển dụng mẫu và gửi kiểm tra. |
+| Người rà soát | Mở hàng chờ, đối chiếu tin vừa gửi với các tin tương tự rồi duyệt. |
+| Người xuất bản | Chọn tin đã duyệt, công bố rồi quay lại trang chủ để xem kết quả. |
+| Quản trị viên | Xem hàng chờ và danh sách tài khoản mẫu của phiên. |
+
+Phiên thử kéo dài tối đa 60 phút từ lần đăng nhập nhanh đầu tiên. Chỉ nhập dữ liệu mẫu. Tin công bố thử chỉ hiển thị trong phiên đó. Chế độ này khóa thao tác sửa tài khoản và xuất bản lại số liệu nghiên cứu.
+
+## Kiến trúc triển khai
+
+![Sơ đồ truy cập qua Nginx tới FastAPI, MongoDB, SQLite và Redis](kien-truc-trien-khai.png)
+
+Spark và R xử lý dữ liệu theo lô bên ngoài VPS. Ứng dụng tra cứu trên chỉ mục SQLite và sử dụng các kết quả đã tính. MongoDB lưu tin, ánh xạ đại diện và dữ liệu nghiệp vụ. Phiên trải nghiệm chỉ đọc kho tham khảo và ghi dữ liệu thử vào cơ sở dữ liệu riêng.
+
 ## Chức năng
 
 - Tìm việc trong một danh sách chung hoặc lọc theo nguồn. Tin đã công bố được xếp từ mới đến cũ, tiếp theo là tin tham khảo. BM25 xếp hạng chức danh trong kho tham khảo.
@@ -29,7 +52,7 @@ Parquet → MongoDB jobs_raw → PySpark chuẩn hóa + Exact Hash
                                     canonical_mapping theo phiên
                                                 ↓
                       MongoDB / chỉ mục SQLite → FastAPI → Web
-                                                ↘ R / Redis
+
 ```
 
 Nhánh MLlib là thí nghiệm đánh giá phân luồng độc lập, không quyết định tập cạnh hợp nhất đồ thị. Union-Find chạy trên driver; Spark SQL thực hiện chấm điểm, lập ánh xạ và tổng hợp. Các job RDD MapReduce chuẩn bị chỉ mục và thống kê BM25 theo lô; mỗi yêu cầu tìm kiếm không chạy lại Spark.
