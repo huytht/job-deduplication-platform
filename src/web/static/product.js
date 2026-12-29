@@ -227,39 +227,152 @@
       .trim();
   }
 
+  const DIFF_TOKEN_RE = /(?:\.[a-zA-Z][\p{L}\p{N}]*|[\p{L}\p{N}]+(?:[.,]\d+)*(?:[-–—]\d+(?:[.,]\d+)*)?(?:[+#]+|\.[a-zA-Z]+)*|[%$€₫])/gu;
+
+  function truncateAtWordBoundary(text, limit) {
+    if (text.length <= limit) return { text, truncated: false };
+    let cut = limit;
+    const ws = text.lastIndexOf(" ", limit);
+    if (ws > limit * 0.7) cut = ws;
+    return { text: text.slice(0, cut), truncated: true };
+  }
+
+  function tokenizeForDiff(text) {
+    const tokens = [];
+    DIFF_TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = DIFF_TOKEN_RE.exec(text)) !== null) {
+      const raw = m[0];
+      const key = raw
+        .normalize("NFC")
+        .toLocaleLowerCase("vi-VN")
+        .replace(/(\d)[–—](\d)/g, "$1-$2");
+      tokens.push({ start: m.index, end: m.index + raw.length, raw, key });
+    }
+    return tokens;
+  }
+
   function appendTextDifference(parent, currentValue, otherValue, limit = 1200) {
-    const current = String(currentValue ?? "");
-    const other = String(otherValue ?? "");
-    const truncated = current.length > limit;
-    if (current === other) {
-      parent.textContent = `${current.slice(0, limit)}${truncated ? "…" : ""}`;
+    const curFull = String(currentValue ?? "").normalize("NFC");
+    const othFull = String(otherValue ?? "").normalize("NFC");
+    if (!curFull) {
+      parent.textContent = "";
       return;
     }
-    let prefixLength = 0;
-    const sharedLimit = Math.min(current.length, other.length);
-    while (prefixLength < sharedLimit && current[prefixLength] === other[prefixLength]) prefixLength += 1;
-    let suffixLength = 0;
-    while (
-      suffixLength < current.length - prefixLength &&
-      suffixLength < other.length - prefixLength &&
-      current[current.length - suffixLength - 1] === other[other.length - suffixLength - 1]
-    ) suffixLength += 1;
+    const { text: current, truncated } = truncateAtWordBoundary(curFull, limit);
+    const other = othFull.slice(0, Math.max(limit * 2, 2400));
 
-    const currentChangedEnd = current.length - suffixLength;
-    const before = current.slice(0, prefixLength);
-    const changed = current.slice(prefixLength, currentChangedEnd);
-    const after = current.slice(currentChangedEnd);
-    const contextLimit = Math.max(24, Math.floor(limit * 0.2));
-    const head = before.length > contextLimit ? `…${before.slice(-contextLimit)}` : before;
-    const tail = after.length > contextLimit ? `${after.slice(0, contextLimit)}…` : after;
-    const changeLimit = Math.max(24, limit - head.length - tail.length);
-    const visibleChange = changed.slice(0, changeLimit);
-    parent.append(document.createTextNode(head));
-    const mark = make("mark", "text-diff", visibleChange || "∅");
-    parent.append(mark);
-    if (changed.length > visibleChange.length) parent.append(document.createTextNode("…"));
-    parent.append(document.createTextNode(tail));
-    if (truncated && !tail.endsWith("…")) parent.append(document.createTextNode("…"));
+    const tokA = tokenizeForDiff(current);
+    const tokB = tokenizeForDiff(other);
+
+    if (!tokA.length) {
+      const plain = current.trim();
+      const otherTrim = other.trim();
+      if (plain && plain !== otherTrim) {
+        parent.append(make("mark", "text-diff", current));
+      } else {
+        parent.textContent = current;
+      }
+      if (truncated) parent.append(document.createTextNode("…"));
+      return;
+    }
+
+    let p = 0;
+    const minLen = Math.min(tokA.length, tokB.length);
+    while (p < minLen && tokA[p].key === tokB[p].key) p += 1;
+
+    let s = 0;
+    while (
+      s < tokA.length - p &&
+      s < tokB.length - p &&
+      tokA[tokA.length - 1 - s].key === tokB[tokB.length - 1 - s].key
+    ) s += 1;
+
+    const changed = new Uint8Array(tokA.length);
+    const midStart = p;
+    const midEndA = tokA.length - s;
+    const midEndB = tokB.length - s;
+    const nA = midEndA - midStart;
+    const nB = midEndB - midStart;
+
+    if (nA > 0) {
+      if (nB === 0) {
+        for (let i = midStart; i < midEndA; i += 1) changed[i] = 1;
+      } else if (nA * nB <= 160000) {
+        const cols = nB + 1;
+        const dp = new Uint16Array((nA + 1) * cols);
+        for (let i = nA - 1; i >= 0; i -= 1) {
+          const kA = tokA[midStart + i].key;
+          const row = i * cols;
+          const nextRow = (i + 1) * cols;
+          for (let j = nB - 1; j >= 0; j -= 1) {
+            if (kA === tokB[midStart + j].key) {
+              dp[row + j] = dp[nextRow + j + 1] + 1;
+            } else {
+              const down = dp[nextRow + j];
+              const right = dp[row + j + 1];
+              dp[row + j] = down >= right ? down : right;
+            }
+          }
+        }
+        let i = 0;
+        let j = 0;
+        while (i < nA && j < nB) {
+          if (tokA[midStart + i].key === tokB[midStart + j].key) {
+            i += 1;
+            j += 1;
+          } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+            changed[midStart + i] = 1;
+            i += 1;
+          } else {
+            j += 1;
+          }
+        }
+        while (i < nA) {
+          changed[midStart + i] = 1;
+          i += 1;
+        }
+      } else {
+        const countsB = new Map();
+        for (let j = midStart; j < midEndB; j += 1) {
+          const k = tokB[j].key;
+          countsB.set(k, (countsB.get(k) || 0) + 1);
+        }
+        for (let i = midStart; i < midEndA; i += 1) {
+          const k = tokA[i].key;
+          const rem = countsB.get(k) || 0;
+          if (rem > 0) countsB.set(k, rem - 1);
+          else changed[i] = 1;
+        }
+      }
+    }
+
+    let cursor = 0;
+    let i = 0;
+    while (i < tokA.length) {
+      if (!changed[i]) {
+        i += 1;
+        continue;
+      }
+      const startTok = tokA[i];
+      let endIdx = i;
+      while (endIdx + 1 < tokA.length && changed[endIdx + 1]) {
+        const gap = current.slice(tokA[endIdx].end, tokA[endIdx + 1].start);
+        if (gap.includes("\n")) break;
+        endIdx += 1;
+      }
+      const endTok = tokA[endIdx];
+      if (startTok.start > cursor) {
+        parent.append(document.createTextNode(current.slice(cursor, startTok.start)));
+      }
+      parent.append(make("mark", "text-diff", current.slice(startTok.start, endTok.end)));
+      cursor = endTok.end;
+      i = endIdx + 1;
+    }
+    if (cursor < current.length) {
+      parent.append(document.createTextNode(current.slice(cursor)));
+    }
+    if (truncated) parent.append(document.createTextNode("…"));
   }
 
   function formatCount(value) {
@@ -284,6 +397,10 @@
   function formatSalaryDisplay(raw) {
     const source = String(raw ?? "").trim().replace(/\s+/g, " ");
     if (!source) return { text: "", title: "" };
+
+    if (/^0\s+VN[DĐ]$/iu.test(source)) {
+      return { text: "Chưa xác định", title: source, isPlaceholder: true };
+    }
 
     let m = source.match(/^(\d{1,12})\s*[-–—]\s*(\d{1,12})\s+(VND|VNĐ|USD|EUR)\s+(MONTH|YEAR|DAY|HOUR|WEEK)$/i);
     if (m) {
@@ -336,12 +453,116 @@
     return { text: source, title: "" };
   }
 
+  function _parseSalaryNumber(rawNum, isMillion = false) {
+    const s = String(rawNum || "").trim();
+    if (!s) return NaN;
+    if (isMillion) {
+      const normalized = s.replace(/\s+/g, "").replace(",", ".");
+      const val = Number(normalized);
+      return Number.isFinite(val) ? Math.round(val * 1000000) : NaN;
+    }
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(s)) {
+      return Number(s.replace(/[.,]/g, ""));
+    }
+    const val = Number(s.replace(/,/g, ""));
+    return Number.isFinite(val) ? val : NaN;
+  }
+
+  function _parseStructuredSalary(raw) {
+    const source = String(raw ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
+    if (!source) return { kind: "empty" };
+    const lower = source.toLocaleLowerCase("vi-VN");
+    if (["chưa cập nhật", "chưa xác định", "chưa công bố", "chưa rõ", "không", "none", "null", "n/a", "-"].includes(lower) || /^0\s+vn[dđ]$/iu.test(source)) {
+      return { kind: "placeholder" };
+    }
+    if (["thỏa thuận", "thoả thuận", "thương lượng", "cạnh tranh"].includes(lower)) {
+      return { kind: "negotiable" };
+    }
+    const periodMap = {
+      month: "month", "tháng": "month", thang: "month",
+      year: "year", "năm": "year", nam: "year",
+      day: "day", "ngày": "day", ngay: "day",
+      hour: "hour", "giờ": "hour", gio: "hour",
+      week: "week", "tuần": "week", tuan: "week"
+    };
+    const mTrieuRange = source.match(/^(\d+(?:[.,]\d+)?)\s*(?:triệu|tr)?\s*[-–—]\s*(\d+(?:[.,]\d+)?)\s*(?:triệu|tr)(?:\s*(?:\/|\s)\s*(tháng|năm|ngày|giờ|tuần|month|year|day|hour|week))?$/iu);
+    if (mTrieuRange) {
+      const a = _parseSalaryNumber(mTrieuRange[1], true);
+      const b = _parseSalaryNumber(mTrieuRange[2], true);
+      const p = mTrieuRange[3] ? periodMap[mTrieuRange[3].toLocaleLowerCase("vi-VN")] : "";
+      if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+        return { kind: "range", currency: "VND", period: p, min: Math.min(a, b), max: Math.max(a, b) };
+      }
+    }
+    const mTrieuSingle = source.match(/^(\d+(?:[.,]\d+)?)\s*(?:triệu|tr)(?:\s*(?:\/|\s)\s*(tháng|năm|ngày|giờ|tuần|month|year|day|hour|week))?$/iu);
+    if (mTrieuSingle) {
+      const a = _parseSalaryNumber(mTrieuSingle[1], true);
+      const p = mTrieuSingle[2] ? periodMap[mTrieuSingle[2].toLocaleLowerCase("vi-VN")] : "";
+      if (Number.isFinite(a) && a > 0) {
+        return { kind: "range", currency: "VND", period: p, min: a, max: a };
+      }
+    }
+    const mStdRange = source.match(/^(\d[\d.,]*)\s*[-–—]\s*(\d[\d.,]*)\s*(VND|VNĐ|USD|EUR)(?:\s*(?:\/|\s)\s*(month|year|day|hour|week|tháng|năm|ngày|giờ|tuần))?$/iu);
+    if (mStdRange) {
+      const a = _parseSalaryNumber(mStdRange[1], false);
+      const b = _parseSalaryNumber(mStdRange[2], false);
+      const cur = mStdRange[3].toUpperCase() === "VNĐ" ? "VND" : mStdRange[3].toUpperCase();
+      const rawPer = mStdRange[4] ? mStdRange[4].toLocaleLowerCase("vi-VN") : "";
+      const p = rawPer ? periodMap[rawPer] : "";
+      if (Number.isFinite(a) && Number.isFinite(b) && (a > 0 || b > 0) && b >= 0) {
+        return { kind: "range", currency: cur, period: p, min: Math.min(a, b), max: Math.max(a, b) };
+      }
+    }
+    const mStdSingle = source.match(/^(\d[\d.,]*)\s*(VND|VNĐ|USD|EUR)(?:\s*(?:\/|\s)\s*(month|year|day|hour|week|tháng|năm|ngày|giờ|tuần))?$/iu);
+    if (mStdSingle) {
+      const a = _parseSalaryNumber(mStdSingle[1], false);
+      const cur = mStdSingle[2].toUpperCase() === "VNĐ" ? "VND" : mStdSingle[2].toUpperCase();
+      const rawPer = mStdSingle[3] ? mStdSingle[3].toLocaleLowerCase("vi-VN") : "";
+      const p = rawPer ? periodMap[rawPer] : "";
+      if (Number.isFinite(a) && a > 0) {
+        return { kind: "range", currency: cur, period: p, min: a, max: a };
+      }
+    }
+    return { kind: "other", norm: lower };
+  }
+
+  function compareSalaryMeaning(leftRaw, rightRaw) {
+    const left = _parseStructuredSalary(leftRaw);
+    const right = _parseStructuredSalary(rightRaw);
+    if (["empty", "placeholder"].includes(left.kind) || ["empty", "placeholder"].includes(right.kind)) {
+      return "insufficient";
+    }
+    if (left.kind === "negotiable" || right.kind === "negotiable") {
+      return left.kind === "negotiable" && right.kind === "negotiable" ? "same" : "insufficient";
+    }
+    if (left.kind === "range" && right.kind === "range") {
+      if (left.currency !== right.currency) return "insufficient";
+      if (left.period !== right.period) return "insufficient";
+      if (!left.period || !right.period) {
+        if (left.currency !== "VND") return "insufficient";
+      }
+      return left.min === right.min && left.max === right.max ? "same" : "different";
+    }
+    if (left.kind === "other" && right.kind === "other" && left.norm === right.norm) {
+      return "same";
+    }
+    return "insufficient";
+  }
+
   function safeDate(value) {
     if (!value) return "—";
-    const date = new Date(value);
+    // Older MongoDB responses omitted the UTC offset. Never use the browser's zone.
+    const source = typeof value === "string" ? value.trim() : value;
+    if (source === "") return "—";
+    const dateOnly = typeof source === "string" && /^\d{4}-\d{2}-\d{2}$/.test(source);
+    const naiveTimestamp = typeof source === "string"
+      && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(source);
+    const date = new Date(naiveTimestamp ? `${source}Z` : source);
     return Number.isNaN(date.getTime())
       ? valueText(value)
-      : new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(date);
+      : new Intl.DateTimeFormat("vi-VN", dateOnly
+        ? { dateStyle: "medium", timeZone: "UTC" }
+        : { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(date);
   }
 
   function foldAscii(word) {
@@ -2159,7 +2380,7 @@
     const locChip = make("span", `job-meta-chip${job.location ? "" : " is-muted"}`);
     locChip.append(svgIcon("mapPin", 15), make("span", "", valueText(job.location, "Chưa ghi địa điểm")));
     const salaryFormatted = formatSalaryDisplay(job.salary);
-    const salaryChip = make("span", `job-meta-chip${salaryFormatted.text ? " is-salary" : " is-muted"}`);
+    const salaryChip = make("span", `job-meta-chip${salaryFormatted.text && !salaryFormatted.isPlaceholder ? " is-salary" : " is-muted"}`);
     salaryChip.append(svgIcon("wallet", 15), make("span", "", valueText(salaryFormatted.text, "Chưa công bố lương")));
     if (salaryFormatted.title) salaryChip.title = `Dữ liệu gốc: ${salaryFormatted.title}`;
     const expChip = make("span", `job-meta-chip${job.experience_level ? "" : " is-muted"}`);
@@ -3102,7 +3323,19 @@
       const otherValue = ["requirements", "job_description"].includes(key) ? readableText(other[key]) || "Chưa có thông tin" : valueText(other[key]);
       row.append(make("dt", "", label));
       const value = make("dd", "");
-      if (["location", "experience_level", "requirements"].includes(key)) {
+      if (key === "salary") {
+        const salFmt = formatSalaryDisplay(job.salary);
+        const othFmt = formatSalaryDisplay(other.salary);
+        const salCmp = compareSalaryMeaning(job.salary, other.salary);
+        const disp = valueText(salFmt.text);
+        const othDisp = valueText(othFmt.text);
+        if (salCmp === "different") {
+          appendTextDifference(value, disp, othDisp, 220);
+        } else {
+          value.textContent = disp;
+        }
+        if (salFmt.title) value.title = `Dữ liệu gốc: ${salFmt.title}`;
+      } else if (["location", "experience_level", "requirements"].includes(key)) {
         appendTextDifference(value, current, otherValue, key === "requirements" ? 1200 : 220);
       } else {
         value.textContent = current;
@@ -3453,6 +3686,7 @@
     appendTextDifference,
     formatCount,
     formatSalaryDisplay,
+    compareSalaryMeaning,
     safeDate,
     initials,
     companyInitials,

@@ -138,10 +138,22 @@ def analyze(db, content):
             'notice': 'Không có kết quả phù hợp không chứng minh tin là duy nhất. Đây không phải xác suất hoặc dự đoán Random Forest.'}
 
 
+def _utc_timestamps(value):
+    """MongoDB naive datetimes are UTC; preserve dates and other payload values."""
+    if isinstance(value, datetime):
+        instant = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return instant.isoformat()
+    if isinstance(value, dict):
+        return {key: _utc_timestamps(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_utc_timestamps(item) for item in value]
+    return value
+
+
 def output(row, public=False):
     if public:
-        return {'id': row['_id'], 'content': row['content'], 'published_at': row.get('published_at')}
-    return {'id': row['_id'], **{k: v for k, v in row.items() if k not in ('_id', 'owner_id')}}
+        return _utc_timestamps({'id': row['_id'], 'content': row['content'], 'published_at': row.get('published_at')})
+    return _utc_timestamps({'id': row['_id'], **{k: v for k, v in row.items() if k not in ('_id', 'owner_id')}})
 
 
 def create_submission_router(db, auth):

@@ -51,7 +51,7 @@
     {
       title: "2. Địa điểm, kinh nghiệm và mức lương",
       fields: [
-        { key: "location", label: "Địa điểm làm việc", max: 200, required: true },
+        { key: "location", label: "Địa điểm làm việc", max: 200, rows: 2, required: true, wide: true },
         { key: "experience_level", label: "Yêu cầu kinh nghiệm", max: 120, required: true, hint: "Nếu chưa rõ, để trống khi lưu nháp; giá trị “Không” được giữ là chưa phân giải, không tự hiểu là 0 năm." },
         { key: "salary", label: "Mức lương (nếu có)", max: 120, required: false }
       ]
@@ -117,7 +117,7 @@
 
   function formatSimilarity(score) {
     const pct = Number(score || 0) * 100;
-    return `Độ tương đồng ${pct.toFixed(1).replace(".", ",")}%`;
+    return `Độ tương đồng từ khóa ${pct.toFixed(1).replace(".", ",")}%`;
   }
 
   function sourceLabelFromRef(reference) {
@@ -293,19 +293,38 @@
     ];
     compareKeys.forEach(([key, label]) => {
       const long = key === "requirements" || key === "job_description";
-      const curVal = long ? S().readableText(currentContent?.[key]) || "Chưa có thông tin" : S().valueText(currentContent?.[key]);
-      const othVal = long ? S().readableText(candidateContent?.[key]) || "Chưa có thông tin" : S().valueText(candidateContent?.[key]);
+      let curVal;
+      let othVal;
+      let curTitle = "";
+      let othTitle = "";
+      let shouldDiff = true;
+      if (key === "salary") {
+        const curSal = S().formatSalaryDisplay(currentContent?.[key]);
+        const othSal = S().formatSalaryDisplay(candidateContent?.[key]);
+        curVal = S().valueText(curSal.text);
+        othVal = S().valueText(othSal.text);
+        curTitle = curSal.title ? `Dữ liệu gốc: ${curSal.title}` : "";
+        othTitle = othSal.title ? `Dữ liệu gốc: ${othSal.title}` : "";
+        shouldDiff = S().compareSalaryMeaning(currentContent?.[key], candidateContent?.[key]) === "different";
+      } else {
+        curVal = long ? S().readableText(currentContent?.[key]) || "Chưa có thông tin" : S().valueText(currentContent?.[key]);
+        othVal = long ? S().readableText(candidateContent?.[key]) || "Chưa có thông tin" : S().valueText(candidateContent?.[key]);
+      }
       const limit = key === "job_description" ? 1200 : key === "requirements" ? 1000 : 240;
 
       const lRow = make("div", "wf-compare-row");
       const ldd = make("dd", "");
-      S().appendTextDifference(ldd, curVal, othVal, limit);
+      if (shouldDiff) S().appendTextDifference(ldd, curVal, othVal, limit);
+      else ldd.textContent = curVal;
+      if (curTitle) ldd.title = curTitle;
       lRow.append(make("dt", "", label), ldd);
       ldl.append(lRow);
 
       const rRow = make("div", "wf-compare-row");
       const rdd = make("dd", "");
-      S().appendTextDifference(rdd, othVal, curVal, limit);
+      if (shouldDiff) S().appendTextDifference(rdd, othVal, curVal, limit);
+      else rdd.textContent = othVal;
+      if (othTitle) rdd.title = othTitle;
       rRow.append(make("dt", "", label), rdd);
       rdl.append(rRow);
     });
@@ -373,14 +392,25 @@
     }
 
     const candidates = Array.isArray(analysis.candidates) ? analysis.candidates : [];
+    const zeroScanned = Number(analysis.scanned_tinix) === 0
+      && Number(analysis.scanned_published) === 0
+      && !analysis.candidate_limit_reached
+      && Boolean(analysis.checked_at);
     if (!candidates.length) {
       const empty = make("div", "wf-callout");
-      empty.append(
-        make("strong", "", isStaffMode ? "Chưa tìm thấy tin tương tự trong phạm vi kiểm tra" : "Chưa thấy tin tương tự"),
-        make("span", "", isStaffMode
-          ? "Chưa có tin đạt ngưỡng hiển thị trong các tin đã quét. Kết quả này không khẳng định tin là duy nhất trên toàn thị trường."
-          : "Chưa ghi nhận tin trùng nội dung trong phạm vi kiểm tra. Kết quả này không khẳng định tin là duy nhất.")
-      );
+      if (zeroScanned) {
+        empty.append(
+          make("strong", "", "Chưa có tin cùng doanh nghiệp và năm đăng để đối chiếu."),
+          make("span", "", "Kho Tinix lịch sử và tin đã công bố chưa ghi nhận tin nào cùng doanh nghiệp trong năm đăng này. Kết quả này không khẳng định tin là duy nhất trên toàn thị trường.")
+        );
+      } else {
+        empty.append(
+          make("strong", "", isStaffMode ? "Chưa tìm thấy tin tương tự trong phạm vi kiểm tra" : "Chưa thấy tin tương tự"),
+          make("span", "", isStaffMode
+            ? "Chưa có tin đạt ngưỡng hiển thị trong các tin đã quét. Kết quả này không khẳng định tin là duy nhất trên toàn thị trường."
+            : "Chưa ghi nhận tin trùng nội dung trong phạm vi kiểm tra. Kết quả này không khẳng định tin là duy nhất.")
+        );
+      }
       section.append(empty);
     } else {
       candidates.forEach((cand, idx) => {
@@ -408,7 +438,7 @@
         simRow.append(
           bar,
           make("span", "wf-sim-text", formatSimilarity(cand.jaccard)),
-          make("span", "wf-sim-detail", `${S().formatCount(cand.shared_token_count)} / ${S().formatCount(cand.union_token_count)} từ khóa chung`)
+          make("span", "wf-sim-detail", `${S().formatCount(cand.shared_token_count)}/${S().formatCount(cand.union_token_count)} từ khóa chung`)
         );
         card.append(simRow);
 
@@ -417,9 +447,15 @@
         if (flags.length) {
           flags.forEach((f) => flagWrap.append(make("span", "tag tag-warm", FLAG_LABELS[f] || S().flagLabel(f))));
         } else {
-          flagWrap.append(make("span", "tag tag-muted", "Chưa phát hiện khác biệt theo các luật hiện có"));
+          flagWrap.append(make("span", "tag tag-muted", "Không có cảnh báo về địa điểm hoặc yêu cầu kinh nghiệm"));
         }
         card.append(flagWrap);
+        const salaryCmp = S().compareSalaryMeaning(currentContent?.salary, cand.content?.salary);
+        if (salaryCmp === "different") {
+          const salNote = make("div", "wf-salary-note");
+          salNote.append(make("span", "tag tag-note", "Mức lương khác nhau"));
+          card.append(salNote);
+        }
         if (cand.suggestion && isStaffMode) {
           card.append(make("p", "field-hint", `Gợi ý xử lý: ${({ review_needed: "Cần rà soát khác biệt", likely_duplicate: "Có dấu hiệu trùng nội dung", similar_content: "Nội dung tương tự" })[cand.suggestion] || "Cần xem lại"}`));
         }

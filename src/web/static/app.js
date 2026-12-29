@@ -34,11 +34,11 @@ const QUICK_REASONS = [
 ];
 
 const BENCHMARK_FIGS = [
-  ["stage3_ml_triage_and_importance.png", "MLlib Random Forest & Phân luồng 1.113.112 cặp thật", "Chặng 3A · RF AUC = 1,000"],
-  ["stage3_graph_topology.png", "Đồ thị Connected Components & Khóa bắc cầu (490.331 cạnh)", "Chặng 3B · Cụm thưa 51 → 15"],
-  ["stage2_method_threshold_curve.png", "Đối chứng F1 theo ngưỡng τ (MinHashLSH · 2-gram · TF-IDF)", "Chặng 2 · 1.400 cặp IT"],
-  ["stage2_scaling_law.png", "Quy luật mở rộng log-log qua 5 quy mô (10k → 607k)", "Chặng 2 · Hồi quy OLS"],
-  ["perturbation_eval_comparison.png", "Độ nhạy 7 kịch bản biến thể IT (Hướng 0B)", "F1 = 1,000 · S7 = 100%"],
+  ["stage3_ml_triage_and_importance.png", "Phân luồng bằng Random Forest (1.113.112 cặp thực tế)", "Biến thể IT · 1.200 cặp CV: AUC = 1,000"],
+  ["stage3_graph_topology.png", "Hợp nhất bằng đồ thị & Tỉa cạnh trong cụm thưa (490.331 cạnh)", "Cụm thưa (<0,50): 51 → 15"],
+  ["stage2_method_threshold_curve.png", "Đối chứng phương pháp theo ngưỡng τ (MinHashLSH · 2-gram · TF-IDF)", "Biến thể IT · 1.400 cặp"],
+  ["stage2_scaling_law.png", "Thời gian và số cặp trên 5 quy mô (10k → 607k)", "Hồi quy mô tả OLS"],
+  ["perturbation_eval_comparison.png", "Kiểm thử biến thể IT trên 7 kịch bản", "1.200 cặp nhị phân: F1 = 1,000 · 200 ca S7: 0 tự gộp"],
   ["benchmark_pair_funnel.png", "Phễu số lượng cặp qua các tầng xử lý", "-99,9959% ứng viên"],
   ["benchmark_algorithm_time.png", "Thời gian thuần theo thuật toán (log10)", "606k: 422,7 s"],
   ["benchmark_oversized_buckets.png", "Cắt bucket > 200 tin chống skew", "442 bucket cắt"],
@@ -213,7 +213,7 @@ function renderOverview(data) {
 
   $("clusterTopBadges").replaceChildren(
     el("span", `Đã lưu: ${fmtInt(autoSum.stored_clusters)} cụm ≥2 tin`, "pill pill-primary"),
-    el("span", `Chặn bắc cầu: ${fmtInt(autoSum.guarded_clusters)} cụm`, "pill pill-warn"),
+    el("span", `Cụm có tỉa cạnh: ${fmtInt(autoSum.guarded_clusters)} cụm`, "pill pill-warn"),
     el("span", `Cụm IT: ${fmtInt(autoSum.it_clusters)} cụm`, "pill pill-ok")
   );
 
@@ -221,7 +221,7 @@ function renderOverview(data) {
     ["Dữ liệu nguồn Tinix", fmtInt(rawTotal), "109.320 công ty · Benchmark 0 MiB spill"],
     ["Sau tự động hợp nhất", fmtInt(autoFinal), `Đánh dấu dư ${fmtInt(removedTotal)} bản ghi (-${fmtDec((removedTotal / rawTotal) * 100, 2)}%)`],
     ["Thành phần đồ thị (Tầng 4)", guardedRow ? fmtInt(guardedRow.n_components) : "47.360", `Đánh dấu dư ${guardedRow ? fmtInt(guardedRow.n_removed_near_dups) : "90.418"} gần trùng · Thưa ${guardedRow ? fmtInt(guardedRow.n_sparse_components) : "15"}`],
-    ["MLlib RF (biến thể IT)", rfRow ? `F1 = ${fmtDec(rfRow.f1, 3)}` : "F1 = 1,000", "CV 1.200 cặp · S7 tự gộp 0/200"],
+    ["MLlib Random Forest (tập biến thể IT)", rfRow ? `F1 = ${fmtDec(rfRow.f1, 3)}` : "F1 = 1,000", "1.200 cặp CV · 200 ca mơ hồ S7: 0 tự gộp"],
   ];
   $("overviewKpis").replaceChildren(...kpis.map(([label, val, sub]) => {
     const box = el("div", null, "kpi-card");
@@ -233,13 +233,13 @@ function renderOverview(data) {
   const funnelSteps = [
     ["1. Dữ liệu thô ban đầu (jobs_raw)", rawTotal, "slate"],
     ["2. Sau Tầng 1 Exact Hash (SHA-256)", exactUnique, ""],
-    ["3. Sau Tầng 4 Đồ thị có Khóa bắc cầu", autoFinal, "ok"],
+    ["3. Sau Tầng 4 Đồ thị có tỉa cạnh cụm thưa", autoFinal, "ok"],
   ];
   $("funnelChart").replaceChildren(
     ...funnelSteps.map(([label, val, color]) =>
       makeBarRow(label, `${fmtInt(val)} tin (${fmtDec((val / rawTotal) * 100, 1)}%)`, (val / rawTotal) * 100, color)
     ),
-    el("div", "Không gian cặp thu gọn: 184,15 tỷ → 47,48 triệu (Blocking) → 7,495 triệu (LSH) → 481.499 cạnh đồ thị sạch.", "muted")
+    el("div", "Không gian cặp thu gọn: 184,15 tỷ → 47,48 triệu (Blocking) → 7,495 triệu (LSH) → 481.499 cạnh còn lại sau khi tỉa.", "muted")
   );
 
   // Stage 3A MLlib Real Triage Bars
@@ -282,12 +282,12 @@ function renderVisualGalleries(data) {
   const rfRow = (tables.stage3_ml_summary || []).find(r => r.model_key === "random_forest");
 
   const pills = [
-    el("span", `MLlib RF (5-Fold Group-CV): AUC = ${rfRow ? fmtDec(rfRow.auc_roc, 3) : "1,000"}`, "pill pill-primary"),
-    el("span", `Đồ thị (τ=0,80 + Guard): ${grd ? fmtInt(grd.n_components) : "47.360"} thành phần · cụm thưa 51 → ${grd ? fmtInt(grd.n_sparse_components) : "15"}`, "pill pill-ok"),
-    el("span", `Hướng 0B: F1 = ${pertBest ? fmtDec(pertBest.f1, 3) : "1,000"}`, "pill pill-primary"),
+    el("span", `MLlib Random Forest (tập biến thể IT · 1.200 cặp CV): AUC = ${rfRow ? fmtDec(rfRow.auc_roc, 3) : "1,000"}`, "pill pill-primary"),
+    el("span", `Hợp nhất bằng đồ thị (τ=0,80 · tỉa cạnh cụm thưa <0,50): ${grd ? fmtInt(grd.n_components) : "47.360"} thành phần · cụm thưa 51 → ${grd ? fmtInt(grd.n_sparse_components) : "15"}`, "pill pill-ok"),
+    el("span", `Kiểm thử biến thể IT: F1 = ${pertBest ? fmtDec(pertBest.f1, 3) : "1,000"} (200 ca S7: 0 tự gộp)`, "pill pill-primary"),
   ];
   if (regLsh) {
-    pills.push(el("span", `Hồi quy mở rộng OLS: β̂ = ${fmtDec(regLsh.beta, 3)} (R² = ${fmtDec(regLsh.r_squared, 4)})`, "pill pill-warn"));
+    pills.push(el("span", `Hồi quy mô tả trên 5 quy mô (OLS): β̂ = ${fmtDec(regLsh.beta, 3)} (R² = ${fmtDec(regLsh.r_squared, 4)})`, "pill pill-warn"));
   }
   $("benchSummaryPills").replaceChildren(...pills);
 
@@ -300,7 +300,7 @@ function renderVisualGalleries(data) {
   const bTables = el("div");
   appendDrawerTable(
     bTables,
-    "Mô hình MLlib Group-CV 5-fold (1.200 cặp IT + 200 S7)",
+    "Mô hình MLlib trên tập biến thể IT (Group-CV 5-fold: 1.200 cặp + 200 ca mơ hồ S7)",
     ["Mô hình", "OOF n", "AUC ROC", "F1", "CV (s)", "Fit (s)", "S7 Auto-Merge", "S7 Borderline", "S7 Auto-Keep"],
     (tables.stage3_ml_summary || []).map(r => [
       r.model_label, fmtInt(r.n_binary_oof), fmtDec(r.auc_roc, 4), fmtDec(r.f1, 4),
@@ -311,10 +311,10 @@ function renderVisualGalleries(data) {
   );
   appendDrawerTable(
     bTables,
-    "Độ nhạy ngưỡng đồ thị Connected Components & Khóa bắc cầu (490.331 cạnh High)",
-    ["Cấu hình", "τ", "Khóa bắc cầu", "Số cạnh", "Thành phần", "Tin gần trùng gộp", "Max cụm", "Cụm thưa (<0,5)", "Mật độ TB"],
+    "Hợp nhất bằng đồ thị & Tỉa cạnh trong cụm thưa (490.331 cạnh đầu vào)",
+    ["Cấu hình", "τ", "Tỉa cạnh cụm thưa", "Số cạnh", "Thành phần", "Tin gần trùng gộp", "Max cụm", "Cụm thưa (<0,50)", "Mật độ TB"],
     (tables.stage3_graph_topology || []).map(r => [
-      r.config, fmtDec(r.min_jaccard, 2), r.chain_guard === "TRUE" || r.chain_guard === "True" ? "Có (≥0,90)" : "Không",
+      r.config, fmtDec(r.min_jaccard, 2), r.chain_guard === "TRUE" || r.chain_guard === "True" ? "Có (mật độ <0,50; cắt <0,90)" : "Không",
       fmtInt(r.n_edges), fmtInt(r.n_components), fmtInt(r.n_removed_near_dups),
       fmtInt(r.max_component_size), fmtInt(r.n_sparse_components), fmtDec(r.mean_edge_density, 4),
     ]),
@@ -322,7 +322,7 @@ function renderVisualGalleries(data) {
   );
   appendDrawerTable(
     bTables,
-    "Đối chứng phương pháp & ngưỡng (Chặng 2)",
+    "Đối chứng phương pháp & ngưỡng (1.400 cặp biến thể IT)",
     ["Cấu hình", "Bảng LSH", "τ", "Luật", "Prec.", "Rec.", "F1", "S3 Rec.", "S7 nhầm", "Giây"],
     (tables.stage2_methods || []).map(r => [
       r.config_label, fmtInt(r.num_hash_tables), fmtDec(r.threshold, 2),
@@ -333,7 +333,7 @@ function renderVisualGalleries(data) {
   );
   appendDrawerTable(
     bTables,
-    "Hồi quy log-log quy luật mở rộng 5 quy mô (OLS)",
+    "Hồi quy mô tả trên 5 quy mô (OLS log-log)",
     ["Chỉ số", "Số mốc", "Hệ số mũ β̂", "95% CI", "R²", "p-value (β=0)"],
     (tables.stage2_regression || []).map(r => [
       r.metric, fmtInt(r.n_points), fmtDec(r.beta, 4), `[${fmtDec(r.beta_ci_low, 3)} ; ${fmtDec(r.beta_ci_high, 3)}]`, fmtDec(r.r_squared, 4), r.p_value,
@@ -401,7 +401,7 @@ async function loadClusters() {
   const itCnt = rows.filter(r => r.has_it).length;
   $("clusterQueueSummary").replaceChildren(
     el("span", `IT: ${fmtInt(itCnt)}`, "pill pill-primary"),
-    el("span", `Chặn bắc cầu: ${fmtInt(guardedCnt)}`, "pill pill-warn")
+    el("span", `Có tỉa cạnh: ${fmtInt(guardedCnt)}`, "pill pill-warn")
   );
   $("clusterQueue").replaceChildren();
   if (!rows.length) {
@@ -448,7 +448,7 @@ async function openCluster(clusterId) {
     el("span", `${labels[data.cluster_type] || data.cluster_type} · ${data.job_industry}`, "pill pill-primary")
   );
   const tagRow = el("div", null, "quick-links");
-  if (data.chain_guarded) tagRow.append(el("span", "Đã kích hoạt Khóa bắc cầu (≥ 0,90)", "pill pill-warn"));
+  if (data.chain_guarded) tagRow.append(el("span", "Cụm có áp dụng tỉa cạnh (mật độ < 0,50; loại cạnh < 0,90)", "pill pill-warn"));
   if (data.has_it) tagRow.append(el("span", "Chứa IT phần mềm", "pill pill-ok"));
   header.append(tblock, tagRow);
   pane.append(header);
@@ -792,9 +792,9 @@ function showStats(data) {
   const grid = el("div", null, "kpi-grid");
   for (const [label, val, sub] of [
     ["Tin gốc", fmtInt(data.before), "jobs_raw / jobs_clean"],
-    ["Sau Exact Hash", fmtInt(data.exact), "Đại diện duy nhất"],
+    ["Sau Exact Hash", fmtInt(data.exact), "Nền Exact Hash (tách riêng đồ thị 478.693)"],
     ["Đã gộp ngoại lệ", fmtInt(data.merged), "Quyết định merged"],
-    ["Sau xuất bản", fmtInt(data.after), "Dữ liệu sạch cuối"],
+    ["Sau xuất bản", fmtInt(data.after), "Số tin sau xuất bản đối chứng"],
   ]) {
     const box = el("div", null, "kpi-card");
     box.append(el("div", label, "kpi-label"), el("div", val, "kpi-value"), el("div", sub, "kpi-sub"));

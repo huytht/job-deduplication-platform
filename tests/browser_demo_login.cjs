@@ -1,6 +1,6 @@
 /* Browser acceptance with existing Chromium and Node's built-in WebSocket. No installs. */
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process');
-const root=path.resolve(__dirname,'..'),out=path.join(root,'outputs/product_demo_login'),base='http://127.0.0.1:8088';
+const root=path.resolve(__dirname,'..'),out=path.join(process.env.TINIX_BROWSER_OUTPUT_DIR || path.join(root,'outputs'),'product_demo_login'),base='http://127.0.0.1:8088';
 const prefix='qa_ui_flow_'+Date.now(),password=require('node:crypto').randomBytes(24).toString('base64url'),profile=fs.mkdtempSync(path.join(os.tmpdir(),'tinix-ui-')),port=40000+Math.floor(Math.random()*10000);
 const chrome=spawn(require('./chromium_path.cjs').chromiumPath(),['--headless=new','--no-sandbox','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+port,'--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
 let ws,seq=0;const pending=new Map(),errors=[],checks=[];fs.mkdirSync(path.join(out,'screenshots'),{recursive:true});
@@ -22,7 +22,7 @@ async function screenshot(name){const r=await send('Page.captureScreenshot',{for
  await go(base+'/?login=1');await wait("document.querySelector('#loginDialog').open && document.querySelectorAll('#demoLoginButtons button').length===4");await screenshot('demo_desktop');
  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await screenshot('demo_mobile');
  const geometry=await evaluate("(()=>{const d=document.querySelector('#loginDialog').getBoundingClientRect();return {left:d.left,right:d.right,width:innerWidth};})()");if(geometry.left<0||geometry.right>geometry.width+1)throw Error('Dialog overflow');
- await click('Người dùng',"document.querySelector('#demoLoginButtons')");await wait("location.pathname==='/app' && !!window.TinixWorkflow");
+ await click('Người xem',"document.querySelector('#demoLoginButtons')");await wait("location.pathname==='/app' && !!window.TinixWorkflow");
  const me=await api('/api/auth/me');if(me.data.user.role!=='viewer')throw Error('Wrong role');await screenshot('demo_signed_in');await api('/api/auth/logout','POST',{});
  if(errors.length)throw Error(JSON.stringify(errors));fs.writeFileSync(path.join(out,'browser_checks.json'),JSON.stringify({buttons:4,mobile_geometry:geometry,clicked_role:'viewer',redirect:'/app',logout:true,js_errors:errors},null,2));console.log('BROWSER_DEMO_PASS');
  }finally{try{if(ws?.readyState===1)await api('/api/auth/logout','POST',{});}catch{}ws?.close();chrome.kill();setTimeout(()=>fs.rmSync(profile,{recursive:true,force:true}),500).unref();}

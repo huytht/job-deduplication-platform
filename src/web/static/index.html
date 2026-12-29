@@ -60,7 +60,7 @@
         <div class="card-head compact">
           <h2>Truy cập nhanh cụm hợp nhất &amp; ngoại lệ kiểm chứng</h2>
           <div class="quick-links">
-            <button id="goGuardedClustersBtn" type="button" class="primary">Cụm bị chặn bắc cầu</button>
+            <button id="goGuardedClustersBtn" type="button" class="primary">Cụm có áp dụng tỉa cạnh</button>
             <button id="goItClustersBtn" type="button">Cụm IT phần mềm</button>
             <button id="goBorderlineBtn" type="button">Ngoại lệ giáp ranh · Duyệt tin nghi trùng</button>
             <button id="goStatsBtn" type="button">Biểu đồ R &amp; Thị trường</button>
@@ -101,7 +101,7 @@
             </select>
           </label>
           <label class="check"><input name="has_it" type="checkbox" value="true"> Chỉ cụm IT phần mềm</label>
-          <label class="check"><input name="chain_guarded" type="checkbox" value="true"> Đã chặn bắc cầu</label>
+          <label class="check"><input name="chain_guarded" type="checkbox" value="true"> Có áp dụng tỉa cạnh</label>
           <div class="filter-actions">
             <button type="submit" class="primary">Lọc cụm</button>
             <button id="resetClusterFilterBtn" type="button" class="chip-btn">Đặt lại</button>
@@ -172,7 +172,7 @@
       <div id="benchmarkCharts" class="fig-grid"></div>
 
       <details class="card data-drawer">
-        <summary>Xem chi tiết bảng số liệu MLlib, Đồ thị &amp; Mở rộng 5 quy mô</summary>
+        <summary>Xem chi tiết bảng số liệu MLlib, Đồ thị &amp; 5 quy mô</summary>
         <div id="benchmarkDataTables" class="drawer-body"></div>
       </details>
     </section>
@@ -209,7 +209,7 @@
       </details>
 
       <details class="card data-drawer">
-        <summary>Xuất bản bản chụp đối chứng R từ ngoại lệ giáp ranh (tương thích Mốc 3)</summary>
+        <summary>Xuất bản bản chụp đối chứng R từ ngoại lệ giáp ranh</summary>
         <div class="drawer-body">
           <div class="card-head compact">
             <span class="muted">Tổng hợp MongoDB trước/sau quyết định ngoại lệ và dựng PNG từ R.</span>
