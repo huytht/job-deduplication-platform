@@ -1,6 +1,6 @@
 # Job Deduplication Platform
 
-**Đề tài: Hệ thống phát hiện và hợp nhất tin tuyển dụng trùng lặp trên Apache Spark với mô hình Random Forest hỗ trợ phân luồng các cặp tin trên tập dữ liệu Tinix**
+**Đề tài: Hệ thống xử lý dữ liệu phân tán bằng Apache Spark và phát hiện, phân loại tin tuyển dụng trùng lặp bằng MinHashLSH và Random Forest trên tập dữ liệu Tinix**
 
 Dự án được thực hiện cho học phần **Xử lý dữ liệu lớn, Cao học Công nghệ thông tin, HUFLIT**. Báo cáo phương pháp, thực nghiệm và giới hạn đánh giá: [MIT26210_TranHuynhTuongHuy.pdf](MIT26210_TranHuynhTuongHuy.pdf).
 
