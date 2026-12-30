@@ -1,6 +1,6 @@
 # Job Deduplication Platform
 
-Hệ thống phát hiện và hợp nhất tin tuyển dụng trùng lặp, kết hợp xử lý dữ liệu theo lô với ứng dụng tra cứu và quy trình gửi, rà soát, công bố tin.
+**Đề tài: Hệ thống xử lý dữ liệu phân tán trên Apache Spark để phát hiện và hợp nhất tin tuyển dụng trùng lặp bằng MinHashLSH và đồ thị trên tập dữ liệu Tinix**
 
 Dự án được thực hiện cho học phần **Xử lý dữ liệu lớn, Cao học Công nghệ thông tin, HUFLIT**. Báo cáo phương pháp, thực nghiệm và giới hạn đánh giá: [MIT26210_TranHuynhTuongHuy.pdf](MIT26210_TranHuynhTuongHuy.pdf).
 
