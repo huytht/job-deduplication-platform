@@ -86,31 +86,214 @@ Số thứ tự 01–11 của script R dùng để tổ chức mã theo chức n
 
 ## Chuẩn bị và chạy
 
-Repository chứa mã nguồn và báo cáo, không chứa dữ liệu gốc, kết quả dẫn xuất, chỉ mục SQLite, mô hình đã khớp hoặc tài khoản dịch vụ. Muốn chạy đủ chức năng, cần chuẩn bị các thành phần đó theo Phụ lục B của báo cáo.
-
-1. Cài Docker với Compose. Đặt dữ liệu nguồn đúng phiên bản tại `data/data.parquet`; tạo các thư mục đầu ra theo chương trình cần chạy.
-2. Cấu hình tài khoản MongoDB và quyền collection/view bằng các script trong `docker/`. Chuẩn bị riêng `.secrets/spark.env`, `.secrets/web.env`, `.secrets/proxy.env`; không đưa các tệp này vào Git. `prepare_product_secrets.py` chỉ tạo token proxy còn thiếu, không thay thế việc khởi tạo tài khoản MongoDB.
-3. Thực hiện nạp và các job xử lý theo thứ tự phụ thuộc trong báo cáo, rồi dựng chỉ mục tìm kiếm và ánh xạ phục vụ. Script submit chính là `src/spark/submit_spark_job.sh`. Dữ liệu mới do người dùng gửi được lưu tách khỏi kho nghiên cứu.
-4. Khi dữ liệu, tài khoản và chỉ mục đã sẵn sàng, khởi động dịch vụ:
+Mở Bash tại thư mục gốc của kho mã. Lệnh kiểm tra BM25 độc lập với Docker và dữ liệu nguồn.
 
 ```bash
-docker compose -p job-deduplication-platform \
-  -f docker/docker-compose.yml \
-  -f docker/docker-compose.redis.yml \
-  up -d --build mongo redis-cache web
+python3 -B -m unittest discover -s tests -p 'test_bm25.py'
 ```
 
-Web cục bộ: `http://127.0.0.1:8088`. MongoDB được bind tại `127.0.0.1:27018`. Cấu hình Spark Standalone nằm trong `docker/docker-compose.standalone.yml`. Hai Worker trong thực nghiệm dùng chung một máy vật lý.
+### 1. Chuẩn bị môi trường cục bộ
 
-Tên project Compose `job-deduplication-platform` tách network và volume khỏi môi trường khác. Các cổng phải còn trống. Chỉ khởi động container chưa đủ để tái tạo toàn bộ dữ liệu phục vụ; không cần chạy lại benchmark khi các đầu ra hợp lệ đã có.
+Dùng Bash trên Linux, Python 3.11, Docker Engine có Docker Compose v2 hỗ trợ `--wait`, `curl` và `sha256sum`. Cần Internet để tải ảnh Docker, thư viện và dữ liệu. Kiểm tra Docker đang trỏ tới **máy cục bộ**. Các cổng 27018 và 8088 phải trống. Spark Standalone dùng thêm 18080 và các cổng Worker trong `docker/docker-compose.standalone.yml`.
+
+**Muốn kiểm tra giao diện và đăng nhập**, chỉ cần làm mục 1–3. Kho tin ban đầu trống. **Muốn tra cứu dữ liệu nghiên cứu**, làm tiếp mục 4–7. Khi chạy các bước nhiều lệnh, dừng ngay nếu bất kỳ lệnh nào thất bại. Các tác vụ Spark toàn tập cần máy có SSD, đủ dung lượng cho Parquet, MongoDB và tệp tạm, đồng thời đủ RAM cho driver 6 GiB cùng các dịch vụ. Không chạy lại các tác vụ này mỗi lần mở web.
+
+Từ thư mục mã nguồn chứa `docker/` và `src/`, chạy khối sau trong cùng một cửa sổ Bash. Khi mở cửa sổ mới, chạy lại khối này với đúng tên dự án để kết nối lại volume đã tạo.
+
+```bash
+python3 --version
+docker context show
+docker info --format '{{.ServerVersion}}'
+docker compose version
+export COMPOSE_PROJECT_NAME=joblocal26210
+export TINIX_UID="$(id -u)" TINIX_GID="$(id -g)"
+dc() { docker compose -f docker/docker-compose.yml "$@"; }
+spark_tool() { dc run --rm --no-deps spark "$@"; }
+spark_job() { spark_tool bash src/spark/submit_spark_job.sh "$@"; }
+```
+
+### 2. Khởi tạo MongoDB và phân quyền một lần
+
+Chỉ thực hiện trên bản giải nén mới. Tiện ích tạo mật khẩu ngẫu nhiên, khởi động MongoDB 7.0.28, tạo quản trị viên cục bộ, năm vai trò dịch vụ, ba view và các chỉ mục nghiệp vụ. Tiện ích từ chối ghi đè thư mục `.secrets` hoặc volume MongoDB đã tồn tại.
+
+```bash
+python3 docker/init_local.py
+dc --profile tools config -q
+dc ps
+```
+
+Chỉ tiếp tục khi thấy `Local MongoDB ready` và MongoDB ở trạng thái `healthy`. Ba mẫu `docker/spark.env.example`, `docker/web.env.example` và `docker/proxy.env.example` mô tả định dạng cấu hình. Tệp sử dụng thật nằm trong `.secrets/`. Hai dịch vụ ETL và Web đăng nhập MongoDB qua `mongo:27017` với `authSource=admin`. Máy chủ truy cập qua `127.0.0.1:27018`. Không sao chép mật khẩu mẫu vào cấu hình, không gửi hoặc đưa `.secrets/` lên Git.
+
+### 3. Khởi động web và đăng nhập
+
+```bash
+dc build web
+dc run --rm --no-deps -v "$PWD/.secrets:/run/tinix-secrets" web \
+  python -m src.ingest.bootstrap_product_users
+dc up -d --wait web
+curl --retry 10 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8088/api/auth/me
+```
+
+Mở [Cổng Việc Làm cục bộ](http://127.0.0.1:8088/). Khi chưa đăng nhập, API trên trả JSON có `"user": null`. Mở riêng `.secrets/ui_accounts.json` để lấy tên đăng nhập và mật khẩu cho `viewer`, `reviewer`, `publisher` hoặc `admin`. Đây là tài khoản web, khác tài khoản dịch vụ trong `accounts.json`. Đăng nhập nhanh trên website công khai dùng môi trường thử riêng. Cấu hình cục bộ mặc định yêu cầu mật khẩu.
+
+Khi chưa nạp dữ liệu, có thể kiểm tra trang chủ và đăng nhập. Tìm kiếm, bộ lọc đại diện, biểu đồ và tra cứu cụm cần các đầu ra tương ứng. Dừng web trước khi tạo dữ liệu.
+
+### 4. Nạp dữ liệu và chạy PySpark
+
+Tải [bản dữ liệu Tinix dùng trong thực nghiệm](https://huggingface.co/datasets/tinixai/vietnamese-job-descriptions/tree/679c3a17347ff6ce769d9bf510c122a087493cf6) về `data/data.parquet`. Gói mã nguồn không chứa dữ liệu này. Nếu SHA-256 sai, dừng và kiểm tra phiên bản. Chạy từng lệnh theo thứ tự, dừng ngay khi có lỗi.
+
+```bash
+dc stop web
+echo '4d5e11b58490edc40900386986de71e844cd9f0f3a5fc714418747f66462f834  data/data.parquet' | sha256sum -c -
+dc --profile tools build spark r
+spark_tool python src/ingest/full_ingest.py
+spark_tool env PYTHONPATH=/work/src python src/ingest/cohorts.py
+spark_job src/spark/layer1.py
+spark_job src/spark/benchmark.py 10000
+spark_job src/spark/benchmark.py 100000
+python3 src/spark/collect_metrics.py --gate
+```
+
+Kết quả nạp dự kiến là `INGEST PASS rows=606878 IT=1962`. Chỉ chạy toàn tập khi lệnh `--gate` trả mã 0. Lần chạy Spark đầu cần tải MongoDB Spark Connector 10.7.0. Giữ thư mục `outputs/.ivy2` cho các bước sau.
+
+```bash
+spark_job src/spark/benchmark.py 606878
+python3 src/spark/collect_metrics.py
+spark_tool python -B src/ingest/prepare_diagnostics_and_r_inputs.py
+```
+
+### 5. Phân tích R, học máy và hợp nhất
+
+Chạy từ thư mục mã nguồn như trên. Các lệnh tạo kết quả trong `outputs/benchmarks`, `outputs/r_tables` và `outputs/r_figures`. Chỉ dùng cơ sở dữ liệu thực nghiệm riêng vì các tác vụ có thể thay thế kết quả đã tạo.
+
+```bash
+dc run --rm --no-deps r Rscript --vanilla src/r/02_cluster_and_dedup_stats.R /work
+dc run --rm --no-deps r Rscript --vanilla src/r/03_benchmark_scaling.R /work
+sh src/run_perturbation_eval.sh
+sh src/run_descriptive_statistics.sh
+sh src/run_text_method_evaluation.sh
+sh src/run_ml_graph_analysis.sh
+```
+
+### 6. Dựng ánh xạ đại diện
+
+Đầu vào là các cặp đã lọc, dữ liệu chuẩn hóa và năm CSV từ mục 5. Khối sau cố định mã nguồn và kết quả của **lần chạy cục bộ** để đối chiếu. Các tệp lịch sử trên máy thực nghiệm không nằm trong gói nộp. Không dùng thư mục phiên cũ hoặc tạo tệp xác nhận giả để bỏ qua bước kiểm tra.
+
+```bash
+base=outputs/tinix-legacy-sql-20261225
+mkdir "$base" && mkdir "$base"/{published_baseline,reference,sql}
+cp src/spark/ml_triage_and_graph_resolution.py "$base/stage3_locked.py"
+cp outputs/benchmarks/stage3_{graph_sensitivity,graph_cluster_sizes,before_after_macro,company_profiles,glm_dataset}.csv "$base/published_baseline/"
+python3 - "$base" <<'PY'
+from pathlib import Path
+import hashlib, json, sys
+p = Path(sys.argv[1])
+files = [p/'stage3_locked.py', *sorted((p/'published_baseline').glob('*.csv'))]
+assert len(files) == 6
+with (p/'baseline_hashes.json').open('x') as out:
+    json.dump({str(f.relative_to(p)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}, out)
+PY
+spark_tool bash src/spark/run_canonical_mapping_sql.sh --root "/work/$base" --phase reference
+spark_tool bash src/spark/run_canonical_mapping_sql.sh --root "/work/$base" --phase sql
+```
+
+Chương trình SQL ghi kết quả tại `sql/verification.json`. Chương trình chính sách lương đọc bản xác nhận ở thư mục gốc của phiên. Chỉ sao chép khi kết quả đối chiếu đạt và số dòng khớp.
+
+```bash
+python3 - "$base" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+data = json.loads((p/'sql/verification.json').read_text())
+if data['status'] != 'PASS' or data['rows'] != 606878 or data['distinct_canonicals'] != 478693:
+    sys.exit('Dừng vì kết quả đối chiếu không khớp')
+with (p/'verification.json').open('x') as out:
+    json.dump(data, out)
+PY
+salary_job() { spark_job src/spark/salary_policy_experiment.py --baseline "/work/$base" --root /work/outputs/tinix-salary-v2-20261225 "$@"; }
+salary_job && salary_job --publish
+spark_tool python -m src.ingest.build_canonical_serving --activate
+```
+
+Kiểm tra `outputs/tinix-salary-v2-20261225/mongo_mapping_verification.json` và `outputs/canonical_serving/current.json` trước khi dùng bộ lọc đại diện. Lệnh công bố ánh xạ từ chối ghi đè phiên đã tồn tại.
+
+### 7. Tạo chỉ mục tìm kiếm và bộ lọc
+
+Khởi động Spark Standalone trên một máy. Hai Worker cùng xử lý chỉ mục chức danh và thống kê BM25. Mỗi lần dựng phải dùng tên thư mục mới.
+
+```bash
+cluster() { dc -f docker/docker-compose.standalone.yml --profile standalone "$@"; }
+cluster build spark-client
+cluster up -d --wait spark-master spark-worker-1 spark-worker-2
+run=local01
+cluster run --rm --use-aliases spark-client bash src/spark/run_search_mapreduce.sh \
+  --bm25 --output "/work/outputs/search_index/runs/$run"
+cluster stop spark-worker-1 spark-worker-2 spark-master
+spark_tool python -m src.ingest.publish_search_index "outputs/search_index/runs/$run" --activate
+spark_tool python -m src.ingest.prepare_job_filter_fields --output "outputs/product_job_filters/runs/$run" --activate
+```
+
+Tạo danh sách ngành và năm từ dữ liệu đã nạp, sau đó tổng hợp thông tin thị trường.
+
+```bash
+mkdir -p outputs/product
+dc run --rm --no-deps -T spark python - <<'PY'
+import json, os
+from pymongo import MongoClient
+with MongoClient(os.environ['MONGO_URI']) as client:
+    jobs = client.tinix.jobs_raw
+    assert jobs.count_documents({}) == 606878
+    filters = {'industries': sorted(i for i in jobs.distinct('job_industry') if i),
+               'years': sorted(y for y in jobs.distinct('year') if y is not None)}
+with open('outputs/product/job_filters.json', 'x', encoding='utf8') as f:
+    json.dump(filters, f, ensure_ascii=False)
+PY
+spark_tool python -m src.ingest.prepare_user_insights --output "outputs/user_insights/runs/$run" --activate
+dc up -d --wait mongo web
+```
+
+Mở trang chủ và thử tìm `Java`, bật **Chỉ tin đại diện**, sau đó đăng nhập để kiểm tra `/research`. Ngoài các bảng và biểu đồ đã sinh, một số đối chứng trong báo cáo cần kết quả của đúng lần duyệt hoặc gán nhãn tương ứng. Không dùng số liệu thử để thay thế.
+
+### 8. Bật Redis nếu cần
+
+Web có thể chạy khi không dùng Redis. Để thêm bộ nhớ đệm cục bộ, dùng ảnh Redis đã chỉ định và giữ nguyên ảnh Web ở mục 3. Chỉ thêm biến môi trường một lần.
+
+```bash
+dc run --rm --no-deps web python -c 'import redis; print(redis.__version__)'
+docker pull redis:7.2.3-bookworm
+dc -f docker/docker-compose.redis.yml up -d --wait redis-cache
+dc -f docker/docker-compose.redis.yml exec -T redis-cache redis-cli ping
+grep -q '^REDIS_URL=' .secrets/web.env || echo 'REDIS_URL=redis://redis-cache:6379/0' >> .secrets/web.env
+dc up -d --force-recreate --no-deps web
+```
+
+Nếu lệnh đầu báo thiếu thư viện `redis`, dừng và chạy `dc build --no-cache web` bằng `docker/Dockerfile.r` hiện tại rồi thử lại. Redis phải trả `PONG`. Nếu thay bộ dữ liệu, đổi `CACHE_DATA_VERSION` trong `.secrets/web.env` trước khi tạo lại Web.
+
+### 9. Dừng, mở lại và xử lý lỗi
+
+```bash
+dc ps
+dc logs --tail=40 web
+dc -f docker/docker-compose.redis.yml stop web redis-cache mongo
+```
+
+Lần mở sau chạy lại khối thiết lập ở mục 1 với cùng tên dự án, sau đó dùng `dc up -d --wait mongo web`. Nếu đã bật Redis, khởi động `redis-cache` theo mục 8 trước khi mở Web. Không chạy lại bước khởi tạo hoặc xử lý toàn tập. Không dùng `down -v` vì sẽ xóa volume MongoDB.
+
+- **Thiếu tệp môi trường** — kiểm tra thư mục hiện tại và ba tệp trong `.secrets/`. Nếu đã có dữ liệu, khôi phục đúng cấu hình của dự án đó.
+- **Cổng đang bận** — kiểm tra `docker ps` và dừng dịch vụ xung đột nếu thuộc quyền quản lý của mình.
+- **Lỗi quyền ghi** — kiểm tra UID, GID và quyền truy cập `outputs/` của tài khoản chạy Docker.
+- **Trang mở được nhưng không có tin** — kiểm tra số bản ghi đã nạp và các tệp `current.json` tại `outputs/search_index`, `outputs/product_job_filters`, `outputs/canonical_serving` và `outputs/user_insights`.
 
 ## Chạy Web trên máy ít RAM
 
-Sau khi đã chuẩn bị MongoDB, chỉ mục SQLite và tài khoản dịch vụ, dùng thêm cấu hình sau trong cùng project Compose đang chứa dữ liệu. Giữ nguyên tùy chọn `-p` nếu đã dùng khi nạp dữ liệu.
+Sau khi đã chuẩn bị MongoDB, chỉ mục SQLite và tài khoản dịch vụ, dùng thêm cấu hình sau trong cùng project Compose đang chứa dữ liệu. Giữ nguyên tên dự án Compose và dùng ảnh web đã cài Redis từ mục 8.
 
 ```bash
-docker compose -f docker/docker-compose.yml -f docker/docker-compose.redis.yml \
-  -f docker/docker-compose.small.yml up -d mongo redis-cache web
+dc -f docker/docker-compose.redis.yml -f docker/docker-compose.small.yml -f - up -d --no-build mongo redis-cache web <<'YAML'
+services:
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web:latest
+YAML
 ```
 
 Cấu hình này giới hạn MongoDB ở 768 MiB, Web ở 640 MiB và Redis ở 96 MiB. Tổng hạn mức CPU là 2 vCPU. Web dùng một tiến trình Uvicorn với tối đa 4 tác vụ đồng bộ qua AnyIO. Không chạy tác vụ Spark trong cấu hình phục vụ này. Hệ điều hành, Docker và proxy cần thêm RAM ngoài hạn mức container.
